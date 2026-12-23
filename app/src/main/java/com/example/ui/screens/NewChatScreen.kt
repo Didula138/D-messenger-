@@ -66,6 +66,12 @@ fun NewChatScreen(
     var contactSearchPerformed by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
 
+    val isDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val primaryText = if (isDark) com.example.ui.theme.LiquidGlassColors.TextPrimaryDark else com.example.ui.theme.LiquidGlassColors.TextPrimaryLight
+    val secondaryText = if (isDark) com.example.ui.theme.LiquidGlassColors.TextSecondaryDark else com.example.ui.theme.LiquidGlassColors.TextSecondaryLight
+    val glassTint = if (isDark) com.example.ui.theme.LiquidGlassColors.GlassFrostDark else com.example.ui.theme.LiquidGlassColors.GlassFrostLight
+    val brandAccent = if (isDark) Color(0xFF25D366) else Color(0xFF008069)
+
     Scaffold(
         containerColor = Color.Transparent,
         modifier = Modifier
@@ -75,8 +81,9 @@ fun NewChatScreen(
             TopAppBar(
                 modifier = Modifier.liquidGlass(
                     shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
-                    alpha = 0.84f,
-                    borderAlpha = 0.45f,
+                    alpha = if (isDark) 0.72f else 0.84f,
+                    borderAlpha = if (isDark) 0.35f else 0.45f,
+                    tint = glassTint,
                     specularHighlight = true
                 ),
                 title = {
@@ -85,7 +92,7 @@ fun NewChatScreen(
                             text = if (isCreatingGroup) "New Group" else "Add New Chat",
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF111B21)
+                            color = primaryText
                         )
                         Text(
                             text = if (isCreatingGroup) {
@@ -94,7 +101,7 @@ fun NewChatScreen(
                                 "Search by username handle"
                             },
                             fontSize = 12.sp,
-                            color = Color(0xFF667781)
+                            color = secondaryText
                         )
                     }
                 },
@@ -152,8 +159,9 @@ fun NewChatScreen(
                         .padding(12.dp)
                         .liquidGlass(
                             shape = RoundedCornerShape(20.dp),
-                            alpha = 0.68f,
-                            borderAlpha = 0.38f,
+                            alpha = if (isDark) 0.56f else 0.68f,
+                            borderAlpha = if (isDark) 0.30f else 0.38f,
+                            tint = glassTint,
                             specularHighlight = true
                         ),
                     shape = RoundedCornerShape(20.dp),
@@ -165,22 +173,23 @@ fun NewChatScreen(
                                 modifier = Modifier
                                     .size(56.dp)
                                     .clip(CircleShape)
-                                    .background(Color.LightGray),
+                                    .background(primaryText.copy(alpha = 0.10f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Default.GroupAdd, contentDescription = null, modifier = Modifier.size(32.dp), tint = Color.Gray)
+                                Icon(Icons.Default.GroupAdd, contentDescription = null, modifier = Modifier.size(32.dp), tint = secondaryText)
                             }
                             Spacer(modifier = Modifier.width(16.dp))
                             OutlinedTextField(
                                 value = groupName,
                                 onValueChange = { groupName = it },
-                                label = { Text("Group Name") },
+                                label = { Text("Group Name", color = secondaryText) },
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedTextColor = Color.Black,
-                                    unfocusedTextColor = Color.Black,
-                                    cursorColor = Color(0xFF075E54),
-                                    focusedBorderColor = Color(0xFF075E54),
-                                    focusedLabelColor = Color(0xFF075E54)
+                                    focusedTextColor = primaryText,
+                                    unfocusedTextColor = primaryText,
+                                    cursorColor = brandAccent,
+                                    focusedBorderColor = brandAccent,
+                                    unfocusedBorderColor = secondaryText.copy(alpha = 0.45f),
+                                    focusedLabelColor = brandAccent
                                 ),
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -194,7 +203,7 @@ fun NewChatScreen(
                             text = "SELECT PARTICIPANTS (FROM ACTIVE CONTACTS)",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color.Gray
+                            color = secondaryText
                         )
                     }
                 }
@@ -204,7 +213,7 @@ fun NewChatScreen(
                     Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                         Text(
                             text = "Start a private chat with contacts first to add them to a group.",
-                            color = Color.Gray,
+                            color = secondaryText,
                             modifier = Modifier.padding(24.dp)
                         )
                     }
@@ -232,7 +241,7 @@ fun NewChatScreen(
                                         modifier = Modifier
                                             .size(48.dp)
                                             .clip(CircleShape)
-                                            .background(Color.LightGray),
+                                            .background(primaryText.copy(alpha = 0.1f)),
                                         contentScale = ContentScale.Crop
                                     )
                                     if (contact.isOnline) {
@@ -240,7 +249,7 @@ fun NewChatScreen(
                                             modifier = Modifier
                                                 .size(12.dp)
                                                 .background(Color(0xFF25D366), CircleShape)
-                                                .border(2.dp, Color.White, CircleShape)
+                                                .border(2.dp, glassTint, CircleShape)
                                         )
                                     }
                                 }
@@ -251,26 +260,26 @@ fun NewChatScreen(
                                             text = contact.name,
                                             fontSize = 16.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color.Black
+                                            color = primaryText
                                         )
                                         Text(
                                             text = if (contact.isOnline) "• Online" else "• Offline",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Medium,
-                                            color = if (contact.isOnline) Color(0xFF25D366) else Color.Gray
+                                            color = if (contact.isOnline) Color(0xFF25D366) else secondaryText
                                         )
                                     }
                                     Text(
                                         text = "@${contact.username}",
                                         fontSize = 13.sp,
-                                        color = Color.Gray,
+                                        color = secondaryText,
                                         maxLines = 1
                                     )
                                 }
                                 Checkbox(
                                     checked = isSelected,
                                     onCheckedChange = { checked ->
-                                        if (checked == true) {
+                                        if (checked) {
                                             if (!selectedMembers.contains(contact.uid)) {
                                                 selectedMembers.add(contact.uid)
                                             }
@@ -279,11 +288,11 @@ fun NewChatScreen(
                                         }
                                     },
                                     colors = CheckboxDefaults.colors(
-                                        checkedColor = Color(0xFF075E54)
+                                        checkedColor = Color(0xFF00A884)
                                     )
                                 )
                             }
-                            HorizontalDivider(modifier = Modifier.padding(start = 76.dp), thickness = 0.5.dp, color = Color.LightGray)
+                            HorizontalDivider(modifier = Modifier.padding(start = 76.dp), thickness = 0.5.dp, color = primaryText.copy(alpha = 0.12f))
                         }
                     }
                 }
@@ -297,8 +306,9 @@ fun NewChatScreen(
                                 .padding(horizontal = 14.dp, vertical = 6.dp)
                                 .liquidGlass(
                                     shape = RoundedCornerShape(20.dp),
-                                    alpha = 0.72f,
-                                    borderAlpha = 0.42f,
+                                    alpha = if (isDark) 0.56f else 0.72f,
+                                    borderAlpha = if (isDark) 0.30f else 0.42f,
+                                    tint = glassTint,
                                     specularHighlight = true
                                 )
                                 .liquidClickable { isCreatingGroup = true }
@@ -324,12 +334,12 @@ fun NewChatScreen(
                                     text = "New Group Chat",
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF111B21)
+                                    color = primaryText
                                 )
                                 Text(
                                     text = "Create a private encrypted group",
                                     fontSize = 12.sp,
-                                    color = Color(0xFF667781)
+                                    color = secondaryText
                                 )
                             }
                         }
@@ -342,8 +352,9 @@ fun NewChatScreen(
                                 .padding(horizontal = 14.dp, vertical = 4.dp)
                                 .liquidGlass(
                                     shape = RoundedCornerShape(20.dp),
-                                    alpha = 0.72f,
-                                    borderAlpha = 0.42f,
+                                    alpha = if (isDark) 0.56f else 0.72f,
+                                    borderAlpha = if (isDark) 0.30f else 0.42f,
+                                    tint = glassTint,
                                     specularHighlight = true
                                 )
                                 .liquidClickable { showAddContactDialog = true }
@@ -369,12 +380,12 @@ fun NewChatScreen(
                                     text = "New Contact",
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF111B21)
+                                    color = primaryText
                                 )
                                 Text(
                                     text = "Add a contact by username",
                                     fontSize = 12.sp,
-                                    color = Color(0xFF667781)
+                                    color = secondaryText
                                 )
                             }
                         }
@@ -387,8 +398,9 @@ fun NewChatScreen(
                                 .padding(14.dp)
                                 .liquidGlass(
                                     shape = RoundedCornerShape(24.dp),
-                                    alpha = 0.75f,
-                                    borderAlpha = 0.45f,
+                                    alpha = if (isDark) 0.60f else 0.75f,
+                                    borderAlpha = if (isDark) 0.34f else 0.45f,
+                                    tint = glassTint,
                                     specularHighlight = true
                                 ),
                             shape = RoundedCornerShape(24.dp),
@@ -405,12 +417,12 @@ fun NewChatScreen(
                                     text = "Start Secure Chat",
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF075E54)
+                                    color = brandAccent
                                 )
                                 Text(
                                     text = "To preserve privacy, other users are not listed. Enter a user's exact username handle to search and connect.",
                                     fontSize = 12.sp,
-                                    color = Color(0xFF667781),
+                                    color = secondaryText,
                                     lineHeight = 16.sp
                                 )
 
@@ -421,16 +433,17 @@ fun NewChatScreen(
                                         contactSearchPerformed = false
                                         foundContactAccounts = emptyList()
                                     },
-                                    label = { Text("Username Handle") },
-                                    placeholder = { Text("e.g. elon, sundar") },
+                                    label = { Text("Username Handle", color = secondaryText) },
+                                    placeholder = { Text("e.g. elon, sundar", color = secondaryText.copy(alpha = 0.7f)) },
                                     singleLine = true,
                                     shape = RoundedCornerShape(16.dp),
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedTextColor = Color.Black,
-                                        unfocusedTextColor = Color.Black,
-                                        cursorColor = Color(0xFF075E54),
-                                        focusedBorderColor = Color(0xFF075E54),
-                                        focusedLabelColor = Color(0xFF075E54)
+                                        focusedTextColor = primaryText,
+                                        unfocusedTextColor = primaryText,
+                                        cursorColor = brandAccent,
+                                        focusedBorderColor = brandAccent,
+                                        unfocusedBorderColor = secondaryText.copy(alpha = 0.45f),
+                                        focusedLabelColor = brandAccent
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -472,9 +485,9 @@ fun NewChatScreen(
                                                         .fillMaxWidth()
                                                         .liquidGlass(
                                                             shape = RoundedCornerShape(16.dp),
-                                                            alpha = 0.80f,
-                                                            borderAlpha = 0.50f,
-                                                            tint = Color(0xFFE8F5E9)
+                                                            alpha = if (isDark) 0.72f else 0.85f,
+                                                            borderAlpha = 0.45f,
+                                                            tint = if (isDark) Color(0xFF14352B) else Color(0xFFE8F5E9)
                                                         ),
                                                     shape = RoundedCornerShape(16.dp),
                                                     colors = CardDefaults.cardColors(containerColor = Color.Transparent)
@@ -491,7 +504,7 @@ fun NewChatScreen(
                                                             modifier = Modifier
                                                                 .size(50.dp)
                                                                 .clip(CircleShape)
-                                                                .background(Color.LightGray),
+                                                                .background(primaryText.copy(alpha = 0.1f)),
                                                             contentScale = ContentScale.Crop
                                                         )
                                                         Spacer(modifier = Modifier.width(12.dp))
@@ -501,19 +514,19 @@ fun NewChatScreen(
                                                                     text = contact.name,
                                                                     fontWeight = FontWeight.Bold,
                                                                     fontSize = 15.sp,
-                                                                    color = Color.Black
+                                                                    color = primaryText
                                                                 )
                                                                 Text(
                                                                     text = if (contact.isOnline) "• Online" else "• Offline",
                                                                     fontSize = 11.sp,
                                                                     fontWeight = FontWeight.Medium,
-                                                                    color = if (contact.isOnline) Color(0xFF25D366) else Color.Gray
+                                                                    color = if (contact.isOnline) Color(0xFF25D366) else secondaryText
                                                                 )
                                                             }
                                                             Text(
                                                                 text = "@${contact.username}",
                                                                 fontSize = 12.sp,
-                                                                color = Color(0xFF075E54),
+                                                                color = brandAccent,
                                                                 fontWeight = FontWeight.SemiBold
                                                             )
                                                             Spacer(modifier = Modifier.height(4.dp))
@@ -570,18 +583,18 @@ fun NewChatScreen(
                                                                 },
                                                                 shape = RoundedCornerShape(8.dp),
                                                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                                modifier = Modifier.testTag("view_profile_btn")
+                                                                modifier = Modifier.heightIn(min = 48.dp).testTag("view_profile_btn")
                                                             ) {
-                                                                Text("Profile", color = Color(0xFF075E54), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                                                Text("Profile", color = brandAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                                             }
                                                             Button(
                                                                 onClick = {
                                                                     viewModel.startChatWithContact(contact, onChatStarted)
                                                                 },
-                                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF075E54)),
+                                                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF008069)),
                                                                 shape = RoundedCornerShape(8.dp),
                                                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                                                modifier = Modifier.testTag("start_chat_btn")
+                                                                modifier = Modifier.heightIn(min = 48.dp).testTag("start_chat_btn")
                                                             ) {
                                                                 Text("Chat", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                                             }
@@ -594,7 +607,9 @@ fun NewChatScreen(
                                         Card(
                                             modifier = Modifier.fillMaxWidth(),
                                             shape = RoundedCornerShape(12.dp),
-                                            colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF3E0))
+                                            colors = CardDefaults.cardColors(
+                                                containerColor = if (isDark) Color(0xFF33261A) else Color(0xFFFFF3E0)
+                                            )
                                         ) {
                                             Column(
                                                 modifier = Modifier.padding(12.dp),
@@ -603,7 +618,7 @@ fun NewChatScreen(
                                                 Text(
                                                     text = "User not found. Please verify the username handle and try again.",
                                                     fontSize = 12.sp,
-                                                    color = Color.Black
+                                                    color = primaryText
                                                 )
                                             }
                                         }
@@ -623,13 +638,13 @@ fun NewChatScreen(
 
                 AlertDialog(
                     onDismissRequest = { showAddContactDialog = false },
-                    title = { Text("Create New Contact", fontWeight = FontWeight.Bold, color = Color(0xFF008069)) },
+                    title = { Text("Create New Contact", fontWeight = FontWeight.Bold, color = brandAccent) },
                     text = {
                         Column(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Add a custom contact directly to your local sandbox database.", fontSize = 13.sp, color = Color.Gray)
+                            Text("Add a custom contact directly to your local sandbox database.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             
                             OutlinedTextField(
                                 value = nameInput,
@@ -639,8 +654,8 @@ fun NewChatScreen(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth().testTag("add_contact_name_input").semantics { contentDescription = "Add Contact Full Name Input Field" },
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Color(0xFF008069),
-                                    focusedLabelColor = Color(0xFF008069)
+                                    focusedBorderColor = brandAccent,
+                                    focusedLabelColor = brandAccent
                                 )
                             )
 
@@ -652,13 +667,13 @@ fun NewChatScreen(
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth().testTag("add_contact_username_input").semantics { contentDescription = "Add Contact Username Input Field" },
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = Color(0xFF008069),
-                                    focusedLabelColor = Color(0xFF008069)
+                                    focusedBorderColor = brandAccent,
+                                    focusedLabelColor = brandAccent
                                 )
                             )
 
                             if (errorMsg.isNotEmpty()) {
-                                Text(errorMsg, color = Color.Red, fontSize = 12.sp)
+                                Text(errorMsg, color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
                             }
                         }
                     },
@@ -699,11 +714,11 @@ fun NewChatScreen(
                     },
                     dismissButton = {
                         TextButton(onClick = { showAddContactDialog = false }) {
-                            Text("Cancel", color = Color.Gray)
+                            Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     },
                     shape = RoundedCornerShape(16.dp),
-                    containerColor = Color.White
+                    containerColor = MaterialTheme.colorScheme.surface
                 )
             }
         }

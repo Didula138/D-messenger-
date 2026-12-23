@@ -60,7 +60,12 @@
       "description": "Owner-only user preference settings",
       "type": "object",
       "properties": {
-        "chatTheme": { "type": "string", "description": "Preferred chat wallpaper theme ID" }
+        "chatTheme": { "type": "string", "description": "Preferred chat wallpaper theme ID" },
+        "bubbleAccent": { "type": "string", "description": "Preferred outgoing bubble accent palette ID" },
+        "customWallpaperUrl": { "type": "string", "description": "Custom gallery wallpaper URI or URL" },
+        "blockedUserIds": { "type": "array", "description": "List of blocked contact user UIDs" },
+        "mutedChatIds": { "type": "array", "description": "List of muted conversation IDs" },
+        "pinnedChatIds": { "type": "array", "description": "List of pinned conversation IDs" }
       }
     },
     "Chat": {
@@ -78,7 +83,13 @@
         "isGroup": { "type": "boolean", "description": "Flag indicating if conversation is a group chat" },
         "groupMembersJson": { "type": "string", "description": "Comma-separated list of member UIDs" },
         "typingUsers": { "type": "array", "description": "Currently typing member UIDs" },
-        "disappearingDurationHours": { "type": "number", "description": "Disappearing message TTL in hours (0 = disabled)" }
+        "disappearingDurationHours": { "type": "number", "description": "Disappearing message TTL in hours (0 = disabled)" },
+        "unreadCounts": { "type": "object", "description": "Map of member UID to unread message count" },
+        "communityId": { "type": "string", "description": "Optional parent community identifier" },
+        "isAnnouncementChannel": { "type": "boolean", "description": "True if this chat is a community announcement channel" },
+        "pinnedMessageId": { "type": "string", "description": "ID of pinned message in this chat" },
+        "pinnedMessageText": { "type": "string", "description": "Snippet of pinned message" },
+        "pinnedMessageSender": { "type": "string", "description": "Sender name of pinned message" }
       },
       "required": ["chatId", "members"]
     },
@@ -95,9 +106,18 @@
         "text": { "type": "string", "description": "Text content of the message" },
         "timestamp": { "type": "number", "description": "Epoch timestamp in milliseconds when sent" },
         "status": { "type": "string", "description": "Delivery status (SENDING, SENT, DELIVERED, READ)" },
-        "mediaUrl": { "type": "string", "description": "URL to attached photo or voice media" },
+        "mediaUrl": { "type": "string", "description": "URL to attached photo, video, file, or voice media" },
         "expiresAt": { "type": "number", "description": "Epoch expiration timestamp in milliseconds (0 = never)" },
-        "reactions": { "type": "object", "description": "Map of user UID to emoji reaction" }
+        "reactions": { "type": "object", "description": "Map of user UID to emoji reaction" },
+        "isEdited": { "type": "boolean", "description": "True when message text has been edited by author" },
+        "editedAt": { "type": "number", "description": "Epoch timestamp in milliseconds when last edited" },
+        "forwardedFrom": { "type": "string", "description": "Source attribution if message was forwarded" },
+        "mediaType": { "type": "string", "description": "Attachment kind (text, image, video, file, audio, poll)" },
+        "fileName": { "type": "string", "description": "Original filename for file or media attachments" },
+        "pollQuestion": { "type": "string", "description": "Poll question text" },
+        "pollOptionsJson": { "type": "string", "description": "JSON array of poll choices" },
+        "pollAllowMultiple": { "type": "boolean", "description": "Whether voters can choose multiple options" },
+        "pollVotes": { "type": "object", "description": "Map of voter UID to selected option indexes" }
       },
       "required": ["messageId", "chatId", "senderId", "memberUids", "timestamp"]
     },
@@ -163,6 +183,43 @@
         "timestamp": { "type": "number", "description": "Epoch milliseconds" }
       },
       "required": ["notificationId", "recipientId", "senderId", "chatId", "timestamp"]
+    },
+    "StarredMessage": {
+      "title": "StarredMessage",
+      "description": "Owner-scoped saved/starred message preview record",
+      "type": "object",
+      "properties": {
+        "messageId": { "type": "string", "description": "Original message identifier" },
+        "chatId": { "type": "string", "description": "Parent chat identifier" },
+        "chatName": { "type": "string", "description": "Display title of the source conversation" },
+        "senderId": { "type": "string", "description": "Sender UID" },
+        "senderName": { "type": "string", "description": "Sender display name" },
+        "text": { "type": "string", "description": "Message text snippet" },
+        "mediaUrl": { "type": "string", "description": "Optional attached media URL" },
+        "mediaType": { "type": "string", "description": "Attachment kind (text, image, video, file, audio)" },
+        "fileName": { "type": "string", "description": "Original filename for attached files" },
+        "timestamp": { "type": "number", "description": "Original message timestamp in milliseconds" },
+        "starredAt": { "type": "number", "description": "Epoch timestamp when starred by owner" }
+      },
+      "required": ["messageId", "chatId", "timestamp", "starredAt"]
+    },
+    "Community": {
+      "title": "Community",
+      "description": "Topic community grouping an announcement channel and linked group conversations",
+      "type": "object",
+      "properties": {
+        "communityId": { "type": "string", "description": "Unique community identifier" },
+        "name": { "type": "string", "description": "Community display name" },
+        "description": { "type": "string", "description": "Community purpose description" },
+        "photoUrl": { "type": "string", "description": "Community icon URL" },
+        "creatorId": { "type": "string", "description": "UID of the creator" },
+        "adminUids": { "type": "array", "description": "List of admin UIDs" },
+        "memberUids": { "type": "array", "description": "List of member UIDs" },
+        "announcementChatId": { "type": "string", "description": "Chat ID of the community announcements thread" },
+        "linkedChatIds": { "type": "array", "description": "Chat IDs of linked community groups" },
+        "createdAt": { "type": "number", "description": "Creation epoch milliseconds" }
+      },
+      "required": ["communityId", "name", "creatorId", "adminUids", "memberUids", "createdAt"]
     }
   },
   "firestore": {
@@ -173,6 +230,10 @@
     "/users/{userId}/accounts/{accountId}": {
       "schema": "User",
       "description": "Owner-only secondary accounts and username handle requests"
+    },
+    "/users/{userId}/starred_messages/{messageId}": {
+      "schema": "StarredMessage",
+      "description": "Owner-only starred messages saved for quick access"
     },
     "/user_settings/{userId}": {
       "schema": "UserSettings",
@@ -193,6 +254,10 @@
     "/chats/{chatId}/messages/{messageId}": {
       "schema": "Message",
       "description": "Messages inside conversation threads with denormalized memberUids"
+    },
+    "/communities/{communityId}": {
+      "schema": "Community",
+      "description": "Communities with member read access and admin write control"
     },
     "/statuses/{statusId}": {
       "schema": "Status",

@@ -3,6 +3,7 @@ package com.example.ui.theme
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -315,10 +316,12 @@ fun Modifier.liquidPress(
  * Apple-style physical click modifier. Combines silky liquid rebound scaling with click handling.
  * Evaluates scale strictly in the RenderNode graphicsLayer lambda for 120 FPS smoothness.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun Modifier.liquidClickable(
     pressedScale: Float = 0.968f,
     enabled: Boolean = true,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ): Modifier {
     val interactionSource = remember { MutableInteractionSource() }
@@ -331,17 +334,28 @@ fun Modifier.liquidClickable(
         ),
         label = "liquid_click_scale"
     )
-    return this
-        .graphicsLayer {
-            scaleX = scale.value
-            scaleY = scale.value
-        }
-        .clickable(
+    val clickMod = if (onLongClick != null) {
+        Modifier.combinedClickable(
+            interactionSource = interactionSource,
+            indication = null,
+            enabled = enabled,
+            onLongClick = onLongClick,
+            onClick = onClick
+        )
+    } else {
+        Modifier.clickable(
             interactionSource = interactionSource,
             indication = null,
             enabled = enabled,
             onClick = onClick
         )
+    }
+    return this
+        .graphicsLayer {
+            scaleX = scale.value
+            scaleY = scale.value
+        }
+        .then(clickMod)
 }
 
 /**

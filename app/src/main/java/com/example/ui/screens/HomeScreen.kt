@@ -14,6 +14,8 @@ import com.example.ui.theme.liquidPress
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -65,24 +67,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.rememberAsyncImagePainter
 import com.example.R
+import androidx.activity.result.PickVisualMediaRequest
 import com.example.data.models.CallLog
 import com.example.data.models.Chat
+import com.example.data.models.Community
+import com.example.data.models.Message
+import com.example.data.models.StarredMessageEntry
 import com.example.data.models.Status
 import com.example.data.models.User
 import com.example.ui.viewmodel.ChatViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-
-private val MetaAiGradient = androidx.compose.ui.graphics.Brush.linearGradient(
-    listOf(
-        Color(0xFF00F2FE),
-        Color(0xFF4FACFE),
-        Color(0xFF8EC5FC),
-        Color(0xFFE0C3FC),
-        Color(0xFF00F2FE)
-    )
-)
 
 private val StatusRingGradient = androidx.compose.ui.graphics.Brush.linearGradient(
     listOf(Color(0xFF00E5FF), Color(0xFF00A884), Color(0xFF25D366))
@@ -114,10 +110,15 @@ fun HomeScreen(
 
     val currentUser by viewModel.currentUserState.collectAsState()
     val chats by viewModel.chatsState.collectAsState()
+    val otherUsers by viewModel.otherUsersState.collectAsState()
     val statuses by viewModel.statusesState.collectAsState()
     val callLogs by viewModel.callLogsState.collectAsState()
+    val starredMessages by viewModel.starredMessagesState.collectAsState()
+    val communities by viewModel.communitiesState.collectAsState()
     val globalMediaQuality by viewModel.mediaQualityState.collectAsState()
     val appUpdateState by viewModel.appUpdateState.collectAsState()
+    val pinnedChatIds by viewModel.pinnedChatIdsState.collectAsState()
+    val mutedChatIds by viewModel.mutedChatIdsState.collectAsState()
 
     var showStatusViewer by remember { mutableStateOf<Status?>(null) }
     var showAddStatusDialog by remember { mutableStateOf(false) }
@@ -125,9 +126,12 @@ fun HomeScreen(
 
     var searchQuery by remember { mutableStateOf("") }
     var isSearching by remember { mutableStateOf(false) }
-    var showLinkedDevicesDialog by remember { mutableStateOf(false) }
     var showStarredDialog by remember { mutableStateOf(false) }
     var showShareAppDialog by remember { mutableStateOf(false) }
+    var showStartCallPickerDialog by remember { mutableStateOf(false) }
+    var showCreateCommunityDialog by remember { mutableStateOf(false) }
+    var addGroupTargetCommunity by remember { mutableStateOf<Community?>(null) }
+    var confirmLeaveCommunity by remember { mutableStateOf<Community?>(null) }
 
     val chatCounts = remember(chats) {
         Triple(
@@ -138,8 +142,8 @@ fun HomeScreen(
     }
     val totalUnreadBadge = remember(chats) { chats.sumOf { it.unreadCount } }
 
-    // Filter chats locally based on the live search query and active tab filter
-    val filteredChats = remember(chats, searchQuery, activeFilter) {
+    // Filter and sort chats locally (pinned chats stay on top, then sorted by lastMessageTime)
+    val filteredChats = remember(chats, searchQuery, activeFilter, pinnedChatIds) {
         val base = if (searchQuery.trim().isEmpty()) {
             chats
         } else {
@@ -148,11 +152,15 @@ fun HomeScreen(
                 it.lastMessage.contains(searchQuery, ignoreCase = true)
             }
         }
-        when (activeFilter) {
+        val filtered = when (activeFilter) {
             "Unread" -> base.filter { it.unreadCount > 0 }
             "Groups" -> base.filter { it.isGroup }
             else -> base
         }
+        filtered.sortedWith(
+            compareByDescending<Chat> { pinnedChatIds.contains(it.chatId) }
+                .thenByDescending { it.lastMessageTime }
+        )
     }
 
     Scaffold(
@@ -237,30 +245,42 @@ fun HomeScreen(
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .liquidGlass(CircleShape, alpha = pillGlassAlpha, borderAlpha = glassBorderAlpha, tint = glassTint)
-                                    .liquidPress(),
+                                modifier = Modifier.size(48.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                IconButton(onClick = { isSearching = true }) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .liquidGlass(CircleShape, alpha = pillGlassAlpha, borderAlpha = glassBorderAlpha, tint = glassTint)
+                                        .liquidPress()
+                                )
+                                IconButton(
+                                    onClick = { isSearching = true },
+                                    modifier = Modifier.testTag("home_search_button")
+                                ) {
                                     Icon(Icons.Default.Search, contentDescription = "Search", tint = primaryText, modifier = Modifier.size(19.dp))
                                 }
                             }
-                            
+
                             // WhatsApp Dropdown menu options
                             var showHomeMenu by remember { mutableStateOf(false) }
                             Box(
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .liquidGlass(CircleShape, alpha = pillGlassAlpha, borderAlpha = glassBorderAlpha, tint = glassTint)
-                                    .liquidPress(),
+                                modifier = Modifier.size(48.dp),
                                 contentAlignment = Alignment.Center
                             ) {
-                                IconButton(onClick = { showHomeMenu = !showHomeMenu }) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .liquidGlass(CircleShape, alpha = pillGlassAlpha, borderAlpha = glassBorderAlpha, tint = glassTint)
+                                        .liquidPress()
+                                )
+                                IconButton(
+                                    onClick = { showHomeMenu = !showHomeMenu },
+                                    modifier = Modifier.testTag("home_more_button")
+                                ) {
                                     Icon(Icons.Default.MoreVert, contentDescription = "More Options", tint = primaryText, modifier = Modifier.size(19.dp))
                                 }
                                 DropdownMenu(
@@ -274,14 +294,6 @@ fun HomeScreen(
                                             onNavigateToNewChat()
                                         },
                                         leadingIcon = { Icon(Icons.Default.GroupAdd, contentDescription = null, tint = Color(0xFF008069)) }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Linked Devices") },
-                                        onClick = {
-                                            showHomeMenu = false
-                                            showLinkedDevicesDialog = true
-                                        },
-                                        leadingIcon = { Icon(Icons.Default.Devices, contentDescription = null, tint = Color(0xFF008069)) }
                                     )
                                     DropdownMenuItem(
                                         text = { Text("Starred Messages") },
@@ -349,24 +361,22 @@ fun HomeScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .heightIn(min = 48.dp)
                                 .liquidGlassPill(alpha = pillGlassAlpha, borderAlpha = glassBorderAlpha, tint = glassTint)
                                 .liquidClickable { isSearching = true }
-                                .padding(horizontal = 16.dp, vertical = 11.dp),
+                                .padding(horizontal = 16.dp, vertical = 11.dp)
+                                .testTag("home_search_pill"),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Meta AI Glowing Ring
-                            Box(
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .border(
-                                        width = 2.5.dp,
-                                        brush = MetaAiGradient,
-                                        shape = CircleShape
-                                    )
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Search chats and contacts",
+                                tint = brandAccent,
+                                modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Text(
-                                text = "Ask Meta AI or Search",
+                                text = "Search chats & contacts...",
                                 color = secondaryText,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Normal
@@ -419,6 +429,7 @@ fun HomeScreen(
 
                                 Box(
                                     modifier = Modifier
+                                        .minimumInteractiveComponentSize()
                                         .height(38.dp)
                                         .graphicsLayer {
                                             scaleX = pillScale.value
@@ -697,19 +708,32 @@ fun HomeScreen(
                         }
                     }
                     2 -> {
-                        // Communities: no FAB
+                        if (communities.isNotEmpty()) {
+                            FloatingActionButton(
+                                onClick = { showCreateCommunityDialog = true },
+                                containerColor = Color.Transparent,
+                                contentColor = Color.White,
+                                shape = CircleShape,
+                                elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
+                                modifier = Modifier
+                                    .liquidGlassAccent(
+                                        shape = CircleShape,
+                                        startColor = Color(0xFF00A884),
+                                        endColor = Color(0xFF00D494),
+                                        alpha = 0.95f,
+                                        borderAlpha = 0.65f
+                                    )
+                                    .testTag("fab_new_community")
+                                    .semantics { contentDescription = "Create Community" }
+                            ) {
+                                Icon(Icons.Default.GroupAdd, contentDescription = null, tint = Color.White)
+                            }
+                        }
                     }
                     3 -> {
-                        // Trigger a mock call log FAB
+                        // Start a call via contact picker dialog
                         FloatingActionButton(
-                            onClick = {
-                                if (chats.isNotEmpty()) {
-                                    val randomChat = chats.random()
-                                    onInitiateCall(randomChat.contactId, randomChat.contactName, randomChat.contactPhotoUrl, false)
-                                } else {
-                                    android.widget.Toast.makeText(context, "No contacts available to call", android.widget.Toast.LENGTH_SHORT).show()
-                                }
-                            },
+                            onClick = { showStartCallPickerDialog = true },
                             containerColor = Color.Transparent,
                             contentColor = Color.White,
                             shape = CircleShape,
@@ -768,7 +792,14 @@ fun HomeScreen(
                                 onStatusClick = { showStatusViewer = it },
                                 onAddStatusClick = { showAddStatusDialog = true }
                             )
-                            2 -> CommunitiesList()
+                            2 -> CommunitiesList(
+                                communities = communities,
+                                chats = chats,
+                                onOpenChat = onNavigateToChat,
+                                onOpenCreateCommunity = { showCreateCommunityDialog = true },
+                                onOpenAddGroup = { community -> addGroupTargetCommunity = community },
+                                onRequestLeaveCommunity = { community -> confirmLeaveCommunity = community }
+                            )
                             3 -> CallLogsList(
                                 callLogs = callLogs,
                                 onCallClick = { log -> onInitiateCall(log.contactId, log.contactName, log.contactPhotoUrl, log.isVideo) }
@@ -824,7 +855,7 @@ fun HomeScreen(
                 var localMediaQuality by remember { mutableStateOf(globalMediaQuality) }
 
                 val photoPickerLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.GetContent()
+                    contract = ActivityResultContracts.PickVisualMedia()
                 ) { uri ->
                     if (uri != null) {
                         val uriStr = uri.toString()
@@ -834,7 +865,7 @@ fun HomeScreen(
                 }
 
                 val videoPickerLauncher = rememberLauncherForActivityResult(
-                    contract = ActivityResultContracts.GetContent()
+                    contract = ActivityResultContracts.PickVisualMedia()
                 ) { uri ->
                     if (uri != null) {
                         selectedVideoUrl = uri.toString()
@@ -849,11 +880,11 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Share Status Update", color = Color(0xFF075E54), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            Text("Share Status Update", color = brandAccent, fontWeight = FontWeight.Bold, fontSize = 18.sp)
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xFF075E54).copy(alpha = 0.1f))
+                                    .background(brandAccent.copy(alpha = 0.14f))
                                     .padding(horizontal = 8.dp, vertical = 4.dp)
                             ) {
                                 Text(
@@ -862,7 +893,7 @@ fun HomeScreen(
                                         "HD 1080p" -> "📺 HD"
                                         else -> "⚡ Standard"
                                     },
-                                    color = Color(0xFF075E54),
+                                    color = brandAccent,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -872,7 +903,7 @@ fun HomeScreen(
                     text = {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             // Quality Selector Pill Row
-                            Text("Upload Quality & Resolution:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Gray)
+                            Text("Upload Quality & Resolution:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(modifier = Modifier.height(4.dp))
                             Row(
                                 modifier = Modifier
@@ -881,7 +912,7 @@ fun HomeScreen(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 listOf(
-                                    Triple("Standard", "⚡ Std", Color(0xFF667781)),
+                                    Triple("Standard", "⚡ Std", MaterialTheme.colorScheme.onSurfaceVariant),
                                     Triple("HD 1080p", "📺 HD", Color(0xFF00A884)),
                                     Triple("4K Ultra HD", "💎 4K", Color(0xFFFFB300))
                                 ).forEach { (qualKey, qualLabel, qualColor) ->
@@ -890,7 +921,7 @@ fun HomeScreen(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(16.dp))
-                                            .background(if (isSelected) qualColor.copy(alpha = 0.15f) else Color(0xFFF0F2F5))
+                                            .background(if (isSelected) qualColor.copy(alpha = 0.18f) else MaterialTheme.colorScheme.surfaceVariant)
                                             .border(
                                                 width = if (isSelected) 2.dp else 1.dp,
                                                 color = if (isSelected) qualColor else Color.Transparent,
@@ -900,12 +931,12 @@ fun HomeScreen(
                                                 localMediaQuality = qualKey
                                                 viewModel.setMediaQuality(qualKey)
                                             }
-                                            .padding(vertical = 6.dp),
+                                            .padding(vertical = 8.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
                                             text = qualLabel,
-                                            color = if (isSelected) qualColor else Color.DarkGray,
+                                            color = if (isSelected) qualColor else MaterialTheme.colorScheme.onSurfaceVariant,
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                             fontSize = 11.sp
                                         )
@@ -930,14 +961,14 @@ fun HomeScreen(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(20.dp))
-                                            .background(if (selected) Color(0xFF075E54) else Color(0xFFF0F2F5))
+                                            .background(if (selected) Color(0xFF00A884) else MaterialTheme.colorScheme.surfaceVariant)
                                             .clickable { activeStatusType = type }
-                                            .padding(vertical = 8.dp),
+                                            .padding(vertical = 10.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
                                             text = label,
-                                            color = if (selected) Color.White else Color.Black,
+                                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 12.sp
                                         )
@@ -953,11 +984,11 @@ fun HomeScreen(
                                         label = { Text("What's on your mind?") },
                                         placeholder = { Text("Type status message...") },
                                         colors = OutlinedTextFieldDefaults.colors(
-                                            focusedTextColor = Color.Black,
-                                            unfocusedTextColor = Color.Black,
-                                            cursorColor = Color(0xFF075E54),
-                                            focusedBorderColor = Color(0xFF075E54),
-                                            focusedLabelColor = Color(0xFF075E54)
+                                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                            cursorColor = brandAccent,
+                                            focusedBorderColor = brandAccent,
+                                            focusedLabelColor = brandAccent
                                         ),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -967,7 +998,7 @@ fun HomeScreen(
 
                                     Spacer(modifier = Modifier.height(12.dp))
 
-                                    Text("Choose Background Color:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.Gray)
+                                    Text("Choose Background Color:", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Spacer(modifier = Modifier.height(6.dp))
 
                                     Row(
@@ -983,7 +1014,7 @@ fun HomeScreen(
                                                     .background(Color(colorVal))
                                                     .border(
                                                         width = if (isSelected) 3.dp else 1.dp,
-                                                        color = if (isSelected) Color(0xFF075E54) else Color.Transparent,
+                                                        color = if (isSelected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
                                                         shape = CircleShape
                                                     )
                                                     .clickable { selectedBgColorIndex = index },
@@ -1001,13 +1032,15 @@ fun HomeScreen(
                                     Button(
                                         onClick = {
                                             viewModel.setSystemPickerActive(true)
-                                            photoPickerLauncher.launch("image/*")
+                                            photoPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                            )
                                         },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF075E54)),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF008069)),
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(44.dp)
+                                            .height(48.dp)
                                     ) {
                                         Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = Color.White)
                                         Spacer(modifier = Modifier.width(8.dp))
@@ -1015,7 +1048,7 @@ fun HomeScreen(
                                     }
 
                                     Spacer(modifier = Modifier.height(12.dp))
-                                    Text("Or Select Sample Photo:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Gray)
+                                    Text("Or Select Sample Photo:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Spacer(modifier = Modifier.height(6.dp))
 
                                     androidx.compose.foundation.lazy.LazyRow(
@@ -1030,7 +1063,7 @@ fun HomeScreen(
                                                     .clip(RoundedCornerShape(8.dp))
                                                     .border(
                                                         width = if (isSelected) 3.dp else 0.dp,
-                                                        color = if (isSelected) Color(0xFF075E54) else Color.Transparent,
+                                                        color = if (isSelected) Color(0xFF00A884) else Color.Transparent,
                                                         shape = RoundedCornerShape(8.dp)
                                                     )
                                                     .clickable(
@@ -1052,7 +1085,7 @@ fun HomeScreen(
                                                 Box(
                                                     modifier = Modifier
                                                         .fillMaxWidth()
-                                                        .background(Color.Black.copy(alpha = 0.4f))
+                                                        .background(Color.Black.copy(alpha = 0.45f))
                                                         .align(Alignment.BottomCenter)
                                                         .padding(2.dp)
                                                 ) {
@@ -1070,11 +1103,11 @@ fun HomeScreen(
                                         label = { Text("Add a caption (Optional)") },
                                         placeholder = { Text("Type caption...") },
                                         colors = OutlinedTextFieldDefaults.colors(
-                                            focusedTextColor = Color.Black,
-                                            unfocusedTextColor = Color.Black,
-                                            cursorColor = Color(0xFF075E54),
-                                            focusedBorderColor = Color(0xFF075E54),
-                                            focusedLabelColor = Color(0xFF075E54)
+                                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                            cursorColor = brandAccent,
+                                            focusedBorderColor = brandAccent,
+                                            focusedLabelColor = brandAccent
                                         ),
                                         modifier = Modifier.fillMaxWidth()
                                     )
@@ -1084,13 +1117,15 @@ fun HomeScreen(
                                     Button(
                                         onClick = {
                                             viewModel.setSystemPickerActive(true)
-                                            videoPickerLauncher.launch("video/*")
+                                            videoPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                            )
                                         },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF075E54)),
+                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF008069)),
                                         shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(44.dp)
+                                            .height(48.dp)
                                     ) {
                                         Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = Color.White)
                                         Spacer(modifier = Modifier.width(8.dp))
@@ -1098,7 +1133,7 @@ fun HomeScreen(
                                     }
 
                                     Spacer(modifier = Modifier.height(12.dp))
-                                    Text("Or Select Sample Video:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Gray)
+                                    Text("Or Select Sample Video:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     Spacer(modifier = Modifier.height(6.dp))
 
                                     androidx.compose.foundation.lazy.LazyRow(
@@ -1119,7 +1154,7 @@ fun HomeScreen(
                                                     )
                                                     .border(
                                                         width = if (isSelected) 3.dp else 1.dp,
-                                                        color = if (isSelected) Color(0xFF075E54) else Color.White.copy(alpha = 0.2f),
+                                                        color = if (isSelected) Color(0xFF00A884) else Color.White.copy(alpha = 0.2f),
                                                         shape = RoundedCornerShape(8.dp)
                                                     )
                                                     .clickable(
@@ -1151,11 +1186,11 @@ fun HomeScreen(
                                         label = { Text("Add a caption (Optional)") },
                                         placeholder = { Text("Type caption...") },
                                         colors = OutlinedTextFieldDefaults.colors(
-                                            focusedTextColor = Color.Black,
-                                            unfocusedTextColor = Color.Black,
-                                            cursorColor = Color(0xFF075E54),
-                                            focusedBorderColor = Color(0xFF075E54),
-                                            focusedLabelColor = Color(0xFF075E54)
+                                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                                            cursorColor = brandAccent,
+                                            focusedBorderColor = brandAccent,
+                                            focusedLabelColor = brandAccent
                                         ),
                                         modifier = Modifier.fillMaxWidth()
                                     )
@@ -1213,7 +1248,7 @@ fun HomeScreen(
                                     }
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF075E54)),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF008069)),
                             enabled = when (activeStatusType) {
                                 "text" -> statusCaptionText.trim().isNotEmpty()
                                 "photo" -> selectedPhotoUrl.isNotEmpty()
@@ -1226,84 +1261,123 @@ fun HomeScreen(
                     },
                     dismissButton = {
                         TextButton(onClick = { showAddStatusDialog = false }) {
-                            Text("Cancel", color = Color.Gray)
+                            Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     },
                     shape = RoundedCornerShape(16.dp),
-                    containerColor = Color.White
+                    containerColor = MaterialTheme.colorScheme.surface
                 )
             }
 
-            // Linked Devices Dialog
-            if (showLinkedDevicesDialog) {
-                AlertDialog(
-                    onDismissRequest = { showLinkedDevicesDialog = false },
-                    title = { Text("Linked Devices", fontWeight = FontWeight.Bold, color = Color(0xFF075E54)) },
-                    text = {
-                        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Text("Use D messenger on Web, Desktop, and other devices without keeping your phone online.", fontSize = 14.sp)
-                            Button(
-                                onClick = { /* Simulated QR Code Scan */ },
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF075E54))
-                            ) {
-                                Text("Link a Device")
-                            }
-                            HorizontalDivider()
-                            Text("Device Status:", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(Icons.Default.Laptop, contentDescription = "Laptop", tint = Color.Gray, modifier = Modifier.size(32.dp))
-                                Spacer(modifier = Modifier.width(16.dp))
-                                Column {
-                                    Text("Google Chrome (macOS)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                    Text("Last active today at 09:42 AM", fontSize = 12.sp, color = Color.Gray)
-                                }
-                            }
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { showLinkedDevicesDialog = false }) {
-                            Text("Done", color = Color(0xFF075E54))
-                        }
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    containerColor = Color.White
-                )
-            }
-
-            // Starred Messages Dialog
+            // Starred Messages Dialog (Live owner-scoped Firestore + Room store)
             if (showStarredDialog) {
-                AlertDialog(
-                    onDismissRequest = { showStarredDialog = false },
-                    title = { Text("Starred Messages", fontWeight = FontWeight.Bold, color = Color(0xFF075E54)) },
-                    text = {
-                        Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("Here are your saved messages for quick access:", fontSize = 14.sp)
-                            
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 16.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "No saved messages yet.",
-                                    color = Color.Gray,
-                                    fontSize = 13.sp
-                                )
+                StarredMessagesDialog(
+                    starredMessages = starredMessages,
+                    chats = chats,
+                    onOpenChat = { targetChatId ->
+                        showStarredDialog = false
+                        onNavigateToChat(targetChatId)
+                    },
+                    onUnstar = { entry ->
+                        viewModel.toggleStarMessage(
+                            chatId = entry.chatId,
+                            message = Message(
+                                messageId = entry.messageId,
+                                senderId = entry.senderId,
+                                senderName = entry.senderName,
+                                text = entry.text,
+                                timestamp = entry.timestamp,
+                                mediaUrl = entry.mediaUrl,
+                                mediaType = entry.mediaType,
+                                isStarred = true
+                            )
+                        )
+                    },
+                    onDismiss = { showStarredDialog = false }
+                )
+            }
+
+            // Contact Picker Dialog for starting a real voice/video call
+            if (showStartCallPickerDialog) {
+                StartCallPickerDialog(
+                    chats = chats,
+                    otherUsers = otherUsers,
+                    onStartCall = { contactId, contactName, photoUrl, isVideo ->
+                        showStartCallPickerDialog = false
+                        onInitiateCall(contactId, contactName, photoUrl, isVideo)
+                    },
+                    onDismiss = { showStartCallPickerDialog = false }
+                )
+            }
+
+            // Create Community Dialog
+            if (showCreateCommunityDialog) {
+                CreateCommunityDialog(
+                    otherUsers = otherUsers,
+                    groupChats = chats.filter { it.isGroup && it.communityId.isEmpty() },
+                    onCreate = { name, desc, memberIds, groupIds ->
+                        showCreateCommunityDialog = false
+                        viewModel.createCommunity(name, desc, memberIds, groupIds) { newId ->
+                            if (newId.isNotEmpty()) {
+                                Toast.makeText(context, "Community \"$name\" created!", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "Unable to create community", Toast.LENGTH_SHORT).show()
                             }
                         }
                     },
-                    confirmButton = {
-                        TextButton(onClick = { showStarredDialog = false }) {
-                            Text("Close", color = Color(0xFF075E54))
+                    onDismiss = { showCreateCommunityDialog = false }
+                )
+            }
+
+            // Add Group to Community Dialog
+            addGroupTargetCommunity?.let { community ->
+                AddGroupToCommunityDialog(
+                    community = community,
+                    otherUsers = otherUsers,
+                    onCreateGroup = { groupName, memberIds ->
+                        val targetId = community.communityId
+                        addGroupTargetCommunity = null
+                        viewModel.addGroupToCommunity(targetId, groupName, memberIds) { newChatId ->
+                            if (newChatId.isNotEmpty()) {
+                                Toast.makeText(context, "Group \"$groupName\" added", Toast.LENGTH_SHORT).show()
+                                onNavigateToChat(newChatId)
+                            } else {
+                                Toast.makeText(context, "Failed to add group", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     },
-                    shape = RoundedCornerShape(16.dp),
-                    containerColor = Color.White
+                    onDismiss = { addGroupTargetCommunity = null }
+                )
+            }
+
+            // Confirm Leave Community Dialog
+            confirmLeaveCommunity?.let { community ->
+                AlertDialog(
+                    onDismissRequest = { confirmLeaveCommunity = null },
+                    title = { Text("Leave \"${community.name}\"?", fontWeight = FontWeight.Bold) },
+                    text = {
+                        Text("You will stop receiving announcements from this community.")
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val targetId = community.communityId
+                                confirmLeaveCommunity = null
+                                viewModel.leaveCommunity(targetId) {
+                                    Toast.makeText(context, "Left community", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935)),
+                            modifier = Modifier.testTag("confirm_leave_community_button")
+                        ) {
+                            Text("Leave")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmLeaveCommunity = null }) {
+                            Text("Cancel")
+                        }
+                    }
                 )
             }
 
@@ -1328,7 +1402,7 @@ fun HomeScreen(
                             text = "Share App & Download Link",
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
-                            color = Color(0xFF075E54)
+                            color = brandAccent
                         )
                     },
                     text = {
@@ -1338,13 +1412,13 @@ fun HomeScreen(
                             Text(
                                 text = "Share D-Store link or download APK file directly to install (v$currentVer):",
                                 fontSize = 13.sp,
-                                color = Color.DarkGray
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
 
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFFF0F2F5),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF008069).copy(alpha = 0.3f)),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF008069).copy(alpha = 0.35f)),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(modifier = Modifier.padding(10.dp)) {
@@ -1352,21 +1426,21 @@ fun HomeScreen(
                                         text = "Official D-Store Download URL:",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF008069)
+                                        color = brandAccent
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = dStoreUrl,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF075E54)
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
                                         text = "Direct APK Link: $shareApkUrl",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Normal,
-                                        color = Color.Gray
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                             }
@@ -1386,8 +1460,8 @@ fun HomeScreen(
                                             clipboard.setPrimaryClip(clip)
                                             Toast.makeText(context, "D-Store URL copied to clipboard!\n$dStoreUrl", Toast.LENGTH_LONG).show()
                                         },
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF008069)),
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF008069).copy(alpha = 0.5f)),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = brandAccent),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF00A884).copy(alpha = 0.5f)),
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1427,11 +1501,11 @@ fun HomeScreen(
                     },
                     confirmButton = {
                         TextButton(onClick = { showShareAppDialog = false }) {
-                            Text("Close", color = Color(0xFF008069), fontWeight = FontWeight.Bold)
+                            Text("Close", color = brandAccent, fontWeight = FontWeight.Bold)
                         }
                     },
                     shape = RoundedCornerShape(16.dp),
-                    containerColor = Color.White
+                    containerColor = MaterialTheme.colorScheme.surface
                 )
             }
         }
@@ -1452,7 +1526,11 @@ fun ChatsList(chats: List<Chat>, viewModel: ChatViewModel, onChatClick: (String)
         val otherUsers by viewModel.otherUsersState.collectAsState()
         val statuses by viewModel.statusesState.collectAsState()
         val drafts by viewModel.draftsState.collectAsState()
+        val pinnedChatIds by viewModel.pinnedChatIdsState.collectAsState()
+        val mutedChatIds by viewModel.mutedChatIdsState.collectAsState()
         val hasMoreChats by viewModel.hasMoreChatsState.collectAsState()
+        val haptics = LocalHapticFeedback.current
+        var longPressedChat by remember { mutableStateOf<Chat?>(null) }
 
         val usersMap = remember(otherUsers) { otherUsers.associateBy { it.uid } }
         val statusUserNames = remember(statuses) { statuses.map { it.userName }.toSet() }
@@ -1480,6 +1558,8 @@ fun ChatsList(chats: List<Chat>, viewModel: ChatViewModel, onChatClick: (String)
                 }
                 val hasStatus = statusUserNames.contains(contactName)
                 val draftText = drafts[chat.chatId]
+                val isPinned = pinnedChatIds.contains(chat.chatId)
+                val isMuted = mutedChatIds.contains(chat.chatId)
 
                 ChatItemRow(
                     chat = chat,
@@ -1488,7 +1568,13 @@ fun ChatsList(chats: List<Chat>, viewModel: ChatViewModel, onChatClick: (String)
                     contactPhotoUrl = contactPhotoUrl,
                     hasStatus = hasStatus,
                     draftText = draftText,
-                    onClick = { onChatClick(chat.chatId) }
+                    isPinned = isPinned,
+                    isMuted = isMuted,
+                    onClick = { onChatClick(chat.chatId) },
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        longPressedChat = chat
+                    }
                 )
             }
             if (hasMoreChats) {
@@ -1516,6 +1602,33 @@ fun ChatsList(chats: List<Chat>, viewModel: ChatViewModel, onChatClick: (String)
                 }
             }
         }
+
+        longPressedChat?.let { targetChat ->
+            val targetName = if (targetChat.isGroup) targetChat.contactName else usersMap[targetChat.contactId]?.name ?: targetChat.contactName
+            ChatRowOptionsDialog(
+                chatName = targetName,
+                isPinned = pinnedChatIds.contains(targetChat.chatId),
+                isMuted = mutedChatIds.contains(targetChat.chatId),
+                hasUnread = targetChat.unreadCount > 0,
+                onTogglePin = {
+                    viewModel.togglePinChat(targetChat.chatId)
+                    longPressedChat = null
+                },
+                onToggleMute = {
+                    viewModel.toggleMuteChat(targetChat.chatId)
+                    longPressedChat = null
+                },
+                onMarkAsRead = {
+                    viewModel.markChatMessagesAsRead(targetChat.chatId)
+                    longPressedChat = null
+                },
+                onDeleteChat = {
+                    viewModel.deleteChat(targetChat.chatId)
+                    longPressedChat = null
+                },
+                onDismiss = { longPressedChat = null }
+            )
+        }
     }
 }
 
@@ -1534,8 +1647,11 @@ fun ChatItemRow(
     contactPhotoUrl: String,
     hasStatus: Boolean,
     draftText: String?,
+    isPinned: Boolean = false,
+    isMuted: Boolean = false,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val formattedTime = remember(chat.lastMessageTime) {
@@ -1571,6 +1687,7 @@ fun ChatItemRow(
     val glassTint = if (isDark) com.example.ui.theme.LiquidGlassColors.GlassFrostDark else com.example.ui.theme.LiquidGlassColors.GlassFrostLight
     val primaryText = if (isDark) com.example.ui.theme.LiquidGlassColors.TextPrimaryDark else com.example.ui.theme.LiquidGlassColors.TextPrimaryLight
     val secondaryText = if (isDark) com.example.ui.theme.LiquidGlassColors.TextSecondaryDark else com.example.ui.theme.LiquidGlassColors.TextSecondaryLight
+    val draftLabelColor = if (isDark) Color(0xFFF59E0B) else Color(0xFFD97706)
     val cardAlpha = if (isDark) 0.38f else 0.58f
     val borderAlpha = if (isDark) 0.45f else 0.58f
 
@@ -1585,8 +1702,9 @@ fun ChatItemRow(
                 tint = glassTint,
                 specularHighlight = true
             )
-            .liquidClickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .liquidClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+            .testTag("chat_row_${chat.chatId}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Contact Avatar with optional luminous status ring and online presence indicator
@@ -1705,7 +1823,7 @@ fun ChatItemRow(
                         Text(
                             text = "Draft: ",
                             fontSize = 14.sp,
-                            color = Color(0xFF00A884),
+                            color = draftLabelColor,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.testTag("chat_draft_label_${chat.chatId}")
                         )
@@ -1729,33 +1847,191 @@ fun ChatItemRow(
                     )
                 }
 
-                if (chat.unreadCount > 0) {
-                    Box(
-                        modifier = Modifier
-                            .padding(start = 8.dp)
-                            .height(20.dp)
-                            .widthIn(min = 20.dp)
-                            .liquidGlassAccent(
-                                shape = CircleShape,
-                                startColor = Color(0xFF00A884),
-                                endColor = Color(0xFF00D494),
-                                alpha = 0.95f,
-                                borderAlpha = 0.65f
-                            )
-                            .padding(horizontal = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = chat.unreadCount.toString(),
-                            color = Color.White,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(start = 6.dp)
+                ) {
+                    if (isMuted) {
+                        Icon(
+                            imageVector = Icons.Default.NotificationsOff,
+                            contentDescription = "Muted",
+                            tint = secondaryText,
+                            modifier = Modifier
+                                .size(15.dp)
+                                .testTag("chat_muted_icon_${chat.chatId}")
                         )
+                    }
+                    if (isPinned) {
+                        Icon(
+                            imageVector = Icons.Default.PushPin,
+                            contentDescription = "Pinned",
+                            tint = Color(0xFF00A884),
+                            modifier = Modifier
+                                .size(15.dp)
+                                .testTag("chat_pinned_icon_${chat.chatId}")
+                        )
+                    }
+                    if (chat.unreadCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .height(20.dp)
+                                .widthIn(min = 20.dp)
+                                .liquidGlassAccent(
+                                    shape = CircleShape,
+                                    startColor = Color(0xFF00A884),
+                                    endColor = Color(0xFF00D494),
+                                    alpha = 0.95f,
+                                    borderAlpha = 0.65f
+                                )
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = chat.unreadCount.toString(),
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+fun ChatRowOptionsDialog(
+    chatName: String,
+    isPinned: Boolean,
+    isMuted: Boolean,
+    hasUnread: Boolean,
+    onTogglePin: () -> Unit,
+    onToggleMute: () -> Unit,
+    onMarkAsRead: () -> Unit,
+    onDeleteChat: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isDark = isSystemInDarkTheme()
+    val brandAccent = if (isDark) Color(0xFF00D494) else Color(0xFF075E54)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = chatName,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable(onClick = onTogglePin)
+                        .padding(horizontal = 4.dp, vertical = 10.dp)
+                        .testTag("chat_option_pin"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PushPin,
+                        contentDescription = null,
+                        tint = brandAccent
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = if (isPinned) "Unpin Chat" else "Pin Chat",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 15.sp
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable(onClick = onToggleMute)
+                        .padding(horizontal = 4.dp, vertical = 10.dp)
+                        .testTag("chat_option_mute"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (isMuted) Icons.Default.NotificationsActive else Icons.Default.NotificationsOff,
+                        contentDescription = null,
+                        tint = brandAccent
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = if (isMuted) "Unmute Notifications" else "Mute Notifications",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 15.sp
+                    )
+                }
+
+                if (hasUnread) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable(onClick = onMarkAsRead)
+                            .padding(horizontal = 4.dp, vertical = 10.dp)
+                            .testTag("chat_option_mark_read"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MarkChatRead,
+                            contentDescription = null,
+                            tint = brandAccent
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Text(
+                            text = "Mark as Read",
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontSize = 15.sp
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clickable(onClick = onDeleteChat)
+                        .padding(horizontal = 4.dp, vertical = 10.dp)
+                        .testTag("chat_option_delete"),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Delete,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Text(
+                        text = "Delete Chat",
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 15.sp
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Close", color = brandAccent)
+            }
+        },
+        shape = RoundedCornerShape(16.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.testTag("chat_row_options_dialog")
+    )
 }
 
 @Composable
@@ -2547,6 +2823,7 @@ fun StatusViewerDialog(
                     listOf("❤️", "🔥", "😂", "😮", "👏", "👍").forEach { emoji ->
                         Box(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(36.dp)
                                 .clip(CircleShape)
                                 .background(Color.White.copy(alpha = 0.2f))
@@ -2604,7 +2881,7 @@ fun StatusViewerDialog(
         if (showViewsSheet) {
             ModalBottomSheet(
                 onDismissRequest = { showViewsSheet = false },
-                containerColor = Color.White
+                containerColor = MaterialTheme.colorScheme.surface
             ) {
                 Column(
                     modifier = Modifier
@@ -2616,13 +2893,18 @@ fun StatusViewerDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Viewed by 14 contacts", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color(0xFF111B21))
+                        Text(
+                            text = "Viewed by 14 contacts",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                         IconButton(onClick = {
                             viewModel.deleteStatus(currentStatus.statusId)
                             showViewsSheet = false
                             onDismiss()
                         }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = Color.Red)
+                            Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MaterialTheme.colorScheme.error)
                         }
                     }
 
@@ -2649,8 +2931,8 @@ fun StatusViewerDialog(
                             )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(name, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF111B21))
-                                Text(time, fontSize = 12.sp, color = Color.Gray)
+                                Text(name, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurface)
+                                Text(time, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Icon(Icons.Default.RemoveRedEye, contentDescription = null, tint = Color(0xFF00A884), modifier = Modifier.size(18.dp))
                         }
@@ -2743,11 +3025,14 @@ fun CallLogsList(callLogs: List<CallLog>, onCallClick: (CallLog) -> Unit) {
                     }
 
                     Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .liquidGlass(CircleShape, alpha = cardAlpha, borderAlpha = borderAlpha, tint = glassTint),
+                        modifier = Modifier.size(48.dp),
                         contentAlignment = Alignment.Center
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .liquidGlass(CircleShape, alpha = cardAlpha, borderAlpha = borderAlpha, tint = glassTint)
+                        )
                         IconButton(onClick = { onCallClick(log) }) {
                             Icon(
                                 imageVector = if (log.isVideo) Icons.Default.Videocam else Icons.Default.Call,
@@ -2823,99 +3108,774 @@ fun EmptyStateView(
 }
 
 @Composable
-fun CommunitiesList() {
+fun CommunitiesList(
+    communities: List<Community>,
+    chats: List<Chat>,
+    onOpenChat: (String) -> Unit,
+    onOpenCreateCommunity: () -> Unit,
+    onOpenAddGroup: (Community) -> Unit,
+    onRequestLeaveCommunity: (Community) -> Unit
+) {
     val isDark = isSystemInDarkTheme()
     val glassTint = if (isDark) com.example.ui.theme.LiquidGlassColors.GlassFrostDark else com.example.ui.theme.LiquidGlassColors.GlassFrostLight
     val primaryText = if (isDark) com.example.ui.theme.LiquidGlassColors.TextPrimaryDark else com.example.ui.theme.LiquidGlassColors.TextPrimaryLight
     val secondaryText = if (isDark) com.example.ui.theme.LiquidGlassColors.TextSecondaryDark else com.example.ui.theme.LiquidGlassColors.TextSecondaryLight
+    val chatsById = remember(chats) { chats.associateBy { it.chatId } }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Transparent)
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Box(
+    if (communities.isEmpty()) {
+        Column(
             modifier = Modifier
-                .fillMaxWidth(0.92f)
-                .liquidGlass(
-                    shape = RoundedCornerShape(28.dp),
-                    alpha = if (isDark) 0.40f else 0.64f,
-                    borderAlpha = if (isDark) 0.50f else 0.62f,
-                    tint = glassTint,
-                    specularHighlight = true
-                )
-                .padding(28.dp),
-            contentAlignment = Alignment.Center
+                .fillMaxSize()
+                .background(Color.Transparent)
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                // Decorative communities logo/graphic
-                Box(
-                    modifier = Modifier
-                        .size(110.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .liquidGlassAccent(
-                            shape = RoundedCornerShape(24.dp),
-                            startColor = Color(0xFF008069).copy(alpha = 0.28f),
-                            endColor = Color(0xFF00A884).copy(alpha = 0.22f),
-                            borderAlpha = 0.50f
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Groups,
-                        contentDescription = "Communities",
-                        tint = if (isDark) Color(0xFF25D366) else Color(0xFF008069),
-                        modifier = Modifier.size(56.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(0.92f)
+                    .liquidGlass(
+                        shape = RoundedCornerShape(28.dp),
+                        alpha = if (isDark) 0.40f else 0.64f,
+                        borderAlpha = if (isDark) 0.50f else 0.62f,
+                        tint = glassTint,
+                        specularHighlight = true
                     )
-                }
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                Text(
-                    text = "Stay connected with communities",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = primaryText,
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Text(
-                    text = "Communities bring members together in topic-based groups, and make it easy to get announcements. Any community you belong to will appear here.",
-                    fontSize = 14.sp,
-                    color = secondaryText,
-                    textAlign = TextAlign.Center,
-                    lineHeight = 20.sp,
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                )
-
-                Spacer(modifier = Modifier.height(24.dp))
-
-                Button(
-                    onClick = { /* Start community */ },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
-                    shape = CircleShape,
-                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),
-                    modifier = Modifier
-                        .fillMaxWidth(0.9f)
-                        .height(48.dp)
-                        .liquidGlassAccent(
-                            shape = CircleShape,
-                            startColor = Color(0xFF008069),
-                            endColor = Color(0xFF00A884),
-                            alpha = 0.95f,
-                            borderAlpha = 0.65f
+                    .padding(28.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .size(110.dp)
+                            .clip(RoundedCornerShape(24.dp))
+                            .liquidGlassAccent(
+                                shape = RoundedCornerShape(24.dp),
+                                startColor = Color(0xFF008069).copy(alpha = 0.28f),
+                                endColor = Color(0xFF00A884).copy(alpha = 0.22f),
+                                borderAlpha = 0.50f
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Groups,
+                            contentDescription = "Communities",
+                            tint = if (isDark) Color(0xFF25D366) else Color(0xFF008069),
+                            modifier = Modifier.size(56.dp)
                         )
-                        .liquidPress()
-                        .testTag("start_community_button")
+                    }
+
+                    Spacer(modifier = Modifier.height(20.dp))
+
+                    Text(
+                        text = "Stay connected with communities",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = primaryText,
+                        textAlign = TextAlign.Center
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(
+                        text = "Communities bring members together in topic-based groups, and make it easy to get announcements. Create your first community below.",
+                        fontSize = 14.sp,
+                        color = secondaryText,
+                        textAlign = TextAlign.Center,
+                        lineHeight = 20.sp,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
+
+                    Spacer(modifier = Modifier.height(24.dp))
+
+                    Button(
+                        onClick = onOpenCreateCommunity,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
+                        shape = CircleShape,
+                        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp),
+                        modifier = Modifier
+                            .fillMaxWidth(0.9f)
+                            .height(48.dp)
+                            .liquidGlassAccent(
+                                shape = CircleShape,
+                                startColor = Color(0xFF008069),
+                                endColor = Color(0xFF00A884),
+                                alpha = 0.95f,
+                                borderAlpha = 0.65f
+                            )
+                            .liquidPress()
+                            .testTag("start_community_button")
+                    ) {
+                        Text("Start your community", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    } else {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("communities_list"),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 100.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item(key = "create_community_header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .liquidGlass(
+                            shape = RoundedCornerShape(20.dp),
+                            alpha = if (isDark) 0.38f else 0.58f,
+                            borderAlpha = if (isDark) 0.45f else 0.58f,
+                            tint = glassTint,
+                            specularHighlight = true
+                        )
+                        .liquidClickable(onClick = onOpenCreateCommunity)
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                        .testTag("start_community_button"),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Start your community", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFF00A884).copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Default.GroupAdd, contentDescription = null, tint = Color(0xFF00A884))
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("New Community", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = primaryText)
+                        Text("Organize announcements and topic groups", fontSize = 12.sp, color = secondaryText)
+                    }
+                    Icon(Icons.Default.Add, contentDescription = "Create", tint = Color(0xFF00A884))
+                }
+            }
+
+            items(items = communities, key = { it.communityId }) { community ->
+                val memberCount = remember(community.memberUidsJson) {
+                    community.memberUidsJson.split(",").count { it.isNotBlank() }.coerceAtLeast(1)
+                }
+                val linkedGroups = remember(community.linkedChatIdsJson, chats) {
+                    val linkedSet = community.linkedChatIdsJson.split(",").filter { it.isNotBlank() }.toSet()
+                    chats.filter {
+                        (it.chatId in linkedSet || it.communityId == community.communityId) &&
+                            !it.isAnnouncementChannel &&
+                            it.chatId != community.announcementChatId
+                    }
+                }
+                val announcementChat = chatsById[community.announcementChatId]
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .liquidGlass(
+                            shape = RoundedCornerShape(22.dp),
+                            alpha = if (isDark) 0.40f else 0.62f,
+                            borderAlpha = if (isDark) 0.48f else 0.60f,
+                            tint = glassTint,
+                            specularHighlight = true
+                        )
+                        .padding(14.dp)
+                        .testTag("community_card_${community.communityId}")
+                ) {
+                    // Community Header
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .liquidGlassAccent(
+                                    shape = RoundedCornerShape(14.dp),
+                                    startColor = Color(0xFF008069),
+                                    endColor = Color(0xFF00A884),
+                                    alpha = 0.90f,
+                                    borderAlpha = 0.60f
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Default.Groups, contentDescription = null, tint = Color.White, modifier = Modifier.size(26.dp))
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = community.name,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = primaryText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "$memberCount members • ${linkedGroups.size} group(s)",
+                                fontSize = 12.sp,
+                                color = secondaryText
+                            )
+                            if (community.description.isNotEmpty()) {
+                                Text(
+                                    text = community.description,
+                                    fontSize = 12.sp,
+                                    color = secondaryText,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+                    HorizontalDivider(color = primaryText.copy(alpha = 0.1f))
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Announcements Channel Row
+                    if (community.announcementChatId.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF00A884).copy(alpha = 0.12f))
+                                .clickable { onOpenChat(community.announcementChatId) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .testTag("community_announcements_${community.communityId}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Campaign,
+                                contentDescription = "Announcements",
+                                tint = Color(0xFF00A884),
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Announcements", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = primaryText)
+                                Text(
+                                    text = announcementChat?.lastMessage?.ifEmpty { "Community updates & notices" } ?: "Community updates & notices",
+                                    fontSize = 12.sp,
+                                    color = secondaryText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if ((announcementChat?.unreadCount ?: 0) > 0) {
+                                Badge(containerColor = Color(0xFF00A884)) {
+                                    Text("${announcementChat?.unreadCount}", color = Color.White, fontSize = 10.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    // Linked Topic Group Rows
+                    linkedGroups.forEach { groupChat ->
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onOpenChat(groupChat.chatId) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("community_group_${groupChat.chatId}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Forum,
+                                contentDescription = null,
+                                tint = secondaryText,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(groupChat.contactName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = primaryText)
+                                if (groupChat.lastMessage.isNotEmpty()) {
+                                    Text(
+                                        text = groupChat.lastMessage,
+                                        fontSize = 12.sp,
+                                        color = secondaryText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (groupChat.unreadCount > 0) {
+                                Badge(containerColor = Color(0xFF00A884)) {
+                                    Text("${groupChat.unreadCount}", color = Color.White, fontSize = 10.sp)
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // Action Buttons Row: Add Group & Leave Community
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { onOpenAddGroup(community) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("add_community_group_${community.communityId}"),
+                            shape = CircleShape,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF00A884).copy(alpha = 0.6f))
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, tint = Color(0xFF00A884), modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Add Group", color = Color(0xFF00A884), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+
+                        TextButton(
+                            onClick = { onRequestLeaveCommunity(community) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("leave_community_${community.communityId}")
+                        ) {
+                            Text("Leave", color = Color(0xFFE53935), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+@Composable
+fun StarredMessagesDialog(
+    starredMessages: List<StarredMessageEntry>,
+    chats: List<Chat>,
+    onOpenChat: (String) -> Unit,
+    onUnstar: (StarredMessageEntry) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val chatsById = remember(chats) { chats.associateBy { it.chatId } }
+    val dateFormatter = remember { SimpleDateFormat("MMM dd, hh:mm a", Locale.getDefault()) }
+    val isDark = isSystemInDarkTheme()
+    val brandAccent = if (isDark) Color(0xFF00D494) else Color(0xFF075E54)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Star, contentDescription = null, tint = Color(0xFFFFB300))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Starred Messages", fontWeight = FontWeight.Bold, color = brandAccent)
+            }
+        },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
+                if (starredMessages.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Default.StarBorder, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(36.dp))
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "No starred messages yet.\nLong-press any message to star it.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontSize = 13.sp,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(items = starredMessages, key = { it.messageId }) { entry ->
+                            val chatName = chatsById[entry.chatId]?.contactName ?: "Conversation"
+                            val formattedTime = remember(entry.timestamp) {
+                                dateFormatter.format(Date(entry.timestamp))
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onOpenChat(entry.chatId) }
+                                    .testTag("starred_entry_${entry.messageId}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${entry.senderName.ifEmpty { "Contact" }} • $chatName",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = brandAccent,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = entry.text.ifEmpty {
+                                                when (entry.mediaType) {
+                                                    "image" -> "📸 Photo"
+                                                    "video" -> "🎥 Video"
+                                                    "audio" -> "🎤 Voice Message"
+                                                    "file" -> "📄 File"
+                                                    "poll" -> "📊 Poll"
+                                                    else -> "Saved message"
+                                                }
+                                            },
+                                            fontSize = 14.sp,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = formattedTime,
+                                            fontSize = 10.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onUnstar(entry) },
+                                        modifier = Modifier.testTag("unstar_entry_${entry.messageId}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Star,
+                                            contentDescription = "Remove star",
+                                            tint = Color(0xFFFFB300)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Close", color = brandAccent)
+            }
+        },
+        shape = RoundedCornerShape(16.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.testTag("starred_messages_dialog")
+    )
+}
+
+@Composable
+fun StartCallPickerDialog(
+    chats: List<Chat>,
+    otherUsers: List<User>,
+    onStartCall: (String, String, String, Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val isDark = isSystemInDarkTheme()
+    val brandAccent = if (isDark) Color(0xFF00D494) else Color(0xFF075E54)
+
+    val callContacts = remember(chats, otherUsers) {
+        val seenIds = mutableSetOf<String>()
+        val result = mutableListOf<Triple<String, String, String>>()
+        chats.filter { !it.isGroup && it.contactId.isNotEmpty() }.forEach { chat ->
+            if (seenIds.add(chat.contactId)) {
+                result.add(Triple(chat.contactId, chat.contactName, chat.contactPhotoUrl))
+            }
+        }
+        otherUsers.forEach { user ->
+            if (user.uid.isNotEmpty() && seenIds.add(user.uid)) {
+                result.add(Triple(user.uid, user.name, user.photoUrl))
+            }
+        }
+        result
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Start a Call", fontWeight = FontWeight.Bold, color = brandAccent) },
+        text = {
+            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp)) {
+                if (callContacts.isEmpty()) {
+                    Text(
+                        text = "No contacts found yet. Start a chat first to place a call.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.weight(1f)) {
+                        items(callContacts, key = { it.first }) { (uid, name, photoUrl) ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Image(
+                                    painter = rememberAsyncImagePainter(
+                                        model = photoUrl.ifEmpty { "https://api.dicebear.com/7.x/adventurer/png?seed=$name" }
+                                    ),
+                                    contentDescription = name,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                                    contentScale = ContentScale.Crop
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Text(
+                                    text = name,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                IconButton(
+                                    onClick = { onStartCall(uid, name, photoUrl, false) },
+                                    modifier = Modifier.testTag("call_voice_$uid")
+                                ) {
+                                    Icon(Icons.Default.Call, contentDescription = "Voice Call $name", tint = Color(0xFF00A884))
+                                }
+                                IconButton(
+                                    onClick = { onStartCall(uid, name, photoUrl, true) },
+                                    modifier = Modifier.testTag("call_video_$uid")
+                                ) {
+                                    Icon(Icons.Default.Videocam, contentDescription = "Video Call $name", tint = Color(0xFF00A884))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Close", color = brandAccent)
+            }
+        },
+        shape = RoundedCornerShape(16.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.testTag("start_call_picker_dialog")
+    )
+}
+
+@Composable
+fun CreateCommunityDialog(
+    otherUsers: List<User>,
+    groupChats: List<Chat>,
+    onCreate: (String, String, List<String>, List<String>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var name by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    val selectedMemberIds = remember { mutableStateListOf<String>() }
+    val selectedGroupIds = remember { mutableStateListOf<String>() }
+    val isDark = isSystemInDarkTheme()
+    val brandAccent = if (isDark) Color(0xFF00D494) else Color(0xFF075E54)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("New Community", fontWeight = FontWeight.Bold, color = brandAccent) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Community Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("community_name_input")
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { description = it },
+                    label = { Text("Description (Optional)") },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth().testTag("community_desc_input")
+                )
+
+                if (otherUsers.isNotEmpty() || groupChats.isNotEmpty()) {
+                    LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
+                        if (groupChats.isNotEmpty()) {
+                            item {
+                                Text("Link Existing Groups", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            items(groupChats, key = { it.chatId }) { grp ->
+                                val isChecked = selectedGroupIds.contains(grp.chatId)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clickable {
+                                            if (isChecked) selectedGroupIds.remove(grp.chatId)
+                                            else selectedGroupIds.add(grp.chatId)
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = isChecked,
+                                        onCheckedChange = {
+                                            if (it) selectedGroupIds.add(grp.chatId) else selectedGroupIds.remove(grp.chatId)
+                                        }
+                                    )
+                                    Text(grp.contactName, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
+                                }
+                            }
+                        }
+                        if (otherUsers.isNotEmpty()) {
+                            item {
+                                Text("Invite Members", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            items(otherUsers, key = { it.uid }) { user ->
+                                val isChecked = selectedMemberIds.contains(user.uid)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clickable {
+                                            if (isChecked) selectedMemberIds.remove(user.uid)
+                                            else selectedMemberIds.add(user.uid)
+                                        },
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Checkbox(
+                                        checked = isChecked,
+                                        onCheckedChange = {
+                                            if (it) selectedMemberIds.add(user.uid) else selectedMemberIds.remove(user.uid)
+                                        }
+                                    )
+                                    Text(user.name, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onCreate(name.trim(), description.trim(), selectedMemberIds.toList(), selectedGroupIds.toList()) },
+                enabled = name.trim().isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00A884)),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_create_community_button")
+            ) {
+                Text("Create")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        shape = RoundedCornerShape(16.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.testTag("create_community_dialog")
+    )
+}
+
+@Composable
+fun AddGroupToCommunityDialog(
+    community: Community,
+    otherUsers: List<User>,
+    onCreateGroup: (String, List<String>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var groupName by remember { mutableStateOf("") }
+    val selectedIds = remember(community.memberUidsJson) {
+        mutableStateListOf<String>().apply {
+            addAll(community.memberUidsJson.split(",").filter { it.isNotBlank() })
+        }
+    }
+    val isDark = isSystemInDarkTheme()
+    val brandAccent = if (isDark) Color(0xFF00D494) else Color(0xFF075E54)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Add Group to ${community.name}", fontWeight = FontWeight.Bold, color = brandAccent) },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedTextField(
+                    value = groupName,
+                    onValueChange = { groupName = it },
+                    label = { Text("Topic Group Name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().testTag("community_group_name_input")
+                )
+                if (otherUsers.isNotEmpty()) {
+                    Text("Members", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
+                        items(otherUsers, key = { it.uid }) { user ->
+                            val isChecked = selectedIds.contains(user.uid)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable {
+                                        if (isChecked) selectedIds.remove(user.uid)
+                                        else selectedIds.add(user.uid)
+                                    },
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = isChecked,
+                                    onCheckedChange = {
+                                        if (it) {
+                                            if (!selectedIds.contains(user.uid)) selectedIds.add(user.uid)
+                                        } else {
+                                            selectedIds.remove(user.uid)
+                                        }
+                                    }
+                                )
+                                Text(user.name, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onCreateGroup(groupName.trim(), selectedIds.toList()) },
+                enabled = groupName.trim().isNotEmpty(),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00A884)),
+                modifier = Modifier.heightIn(min = 48.dp).testTag("confirm_add_community_group_button")
+            ) {
+                Text("Add Group")
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text("Cancel", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        },
+        shape = RoundedCornerShape(16.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.testTag("add_community_group_dialog")
+    )
 }

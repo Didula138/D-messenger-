@@ -80,13 +80,36 @@ fun UserProfileScreen(
 
     var userProfile by remember { mutableStateOf<User?>(null) }
     var isLoadingUser by remember { mutableStateOf(true) }
-    var isBlocked by remember { mutableStateOf(false) }
-    var isMuted by remember { mutableStateOf(false) }
     var showHdAvatarDialog by remember { mutableStateOf(false) }
+    var previewMediaUrl by remember { mutableStateOf<String?>(null) }
     var activeTab by remember { mutableIntStateOf(0) } // 0: About, 1: Media, 2: Groups
 
     val otherUsers by viewModel.otherUsersState.collectAsState()
     val chats by viewModel.chatsState.collectAsState()
+    val blockedUserIds by viewModel.blockedUserIdsState.collectAsState()
+    val mutedChatIds by viewModel.mutedChatIdsState.collectAsState()
+
+    val directChat = remember(chats, userId) {
+        chats.firstOrNull { !it.isGroup && it.contactId == userId }
+    }
+    val directChatId = directChat?.chatId ?: ""
+    val isBlocked = blockedUserIds.contains(userId)
+    val isMuted = directChatId.isNotEmpty() && mutedChatIds.contains(directChatId)
+
+    val chatMessages by remember(directChatId) {
+        if (directChatId.isNotEmpty()) {
+            viewModel.getMessagesFlowForChat(directChatId)
+        } else {
+            kotlinx.coroutines.flow.flowOf(emptyList())
+        }
+    }.collectAsState(initial = emptyList())
+
+    val sharedMediaMessages = remember(chatMessages) {
+        chatMessages.filter { msg ->
+            !msg.mediaUrl.isNullOrBlank() &&
+                (msg.mediaType == "image" || msg.mediaType == "video" || msg.mediaType == "file")
+        }.reversed()
+    }
 
     // Fetch or resolve target user details
     LaunchedEffect(userId, otherUsers) {
@@ -100,17 +123,17 @@ fun UserProfileScreen(
                 if (fetched != null) {
                     userProfile = fetched
                 } else {
-                    // Fallback stub user if not found in local DB yet
-                    val displayName = userId.replace("local_", "").replace("_", " ").capitalize()
+                    val displayName = userId.replace("local_", "").replace("_", " ")
+                        .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
                     userProfile = User(
                         uid = userId,
                         name = displayName,
                         username = userId.replace("local_", ""),
-                        email = "$userId@sandbox.local",
+                        email = "",
                         photoUrl = "https://api.dicebear.com/7.x/adventurer/png?seed=$userId",
-                        about = "Hey there! I am using Messenger.",
-                        isOnline = true,
-                        phoneNumber = "+94 77 ${Math.abs(userId.hashCode()) % 9000000 + 1000000}"
+                        about = "Hey there! I am using D messenger.",
+                        isOnline = false,
+                        phoneNumber = ""
                     )
                 }
                 isLoadingUser = false
@@ -123,25 +146,14 @@ fun UserProfileScreen(
     val avatarUrl = user?.photoUrl?.ifEmpty { "https://api.dicebear.com/7.x/adventurer/png?seed=$contactName" }
         ?: "https://api.dicebear.com/7.x/adventurer/png?seed=$contactName"
     val handle = if (!user?.username.isNullOrEmpty()) "@${user?.username}" else "@user"
-    val phoneNumber = user?.phoneNumber?.ifEmpty { "+94 77 ${Math.abs(contactName.hashCode()) % 9000000 + 1000000}" }
-        ?: "+94 77 1234567"
+    val phoneNumber = user?.phoneNumber?.trim().orEmpty()
+    val emailAddress = user?.email?.trim().orEmpty()
 
     // Find common groups with this user
     val commonGroups = remember(chats, userId) {
         chats.filter { chat ->
             chat.isGroup && chat.groupMembersJson.split(",").contains(userId)
         }
-    }
-
-    val sampleMediaUrls = remember(userId) {
-        listOf(
-            "https://picsum.photos/seed/$userId-1/400/400",
-            "https://picsum.photos/seed/$userId-2/400/400",
-            "https://picsum.photos/seed/$userId-3/400/400",
-            "https://picsum.photos/seed/$userId-4/400/400",
-            "https://picsum.photos/seed/$userId-5/400/400",
-            "https://picsum.photos/seed/$userId-6/400/400"
-        )
     }
 
     val isDark = isSystemInDarkTheme()
@@ -172,41 +184,54 @@ fun UserProfileScreen(
                     navigationIcon = {
                         Box(
                             modifier = Modifier
-                                .padding(start = 8.dp)
-                                .size(40.dp)
-                                .liquidGlassPill(alpha = if (isDark) 0.45f else 0.75f, borderAlpha = glassBorderAlpha, tint = glassTint)
+                                .padding(start = 4.dp)
+                                .size(48.dp)
                                 .liquidClickable { onNavigateBack() }
                                 .testTag("user_profile_back_btn"),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                contentDescription = "Back",
-                                tint = primaryText,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .liquidGlassPill(alpha = if (isDark) 0.45f else 0.75f, borderAlpha = glassBorderAlpha, tint = glassTint),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = primaryText,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                     },
                     actions = {
                         Box(
                             modifier = Modifier
-                                .padding(end = 8.dp)
-                                .size(40.dp)
-                                .liquidGlassPill(alpha = if (isDark) 0.45f else 0.75f, borderAlpha = glassBorderAlpha, tint = glassTint)
+                                .padding(end = 4.dp)
+                                .size(48.dp)
                                 .liquidClickable {
                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                     val clip = ClipData.newPlainText("User Handle", "$contactName ($handle)")
                                     clipboard.setPrimaryClip(clip)
                                     Toast.makeText(context, "Copied profile info to clipboard", Toast.LENGTH_SHORT).show()
-                                },
+                                }
+                                .testTag("user_profile_share_top_btn"),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Share,
-                                contentDescription = "Share Profile",
-                                tint = primaryText,
-                                modifier = Modifier.size(19.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .liquidGlassPill(alpha = if (isDark) 0.45f else 0.75f, borderAlpha = glassBorderAlpha, tint = glassTint),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = "Share Profile",
+                                    tint = primaryText,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
@@ -236,7 +261,7 @@ fun UserProfileScreen(
                             .height(260.dp)
                             .padding(horizontal = 16.dp)
                     ) {
-                        // Scenic Cover Photo in Liquid Glass Frame
+                        // Adaptive gradient cover banner in Liquid Glass Frame
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -247,18 +272,17 @@ fun UserProfileScreen(
                                     borderAlpha = glassBorderAlpha,
                                     tint = glassTint
                                 )
+                                .clip(RoundedCornerShape(28.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = if (isDark) {
+                                            listOf(Color(0xFF0A3A31), Color(0xFF0E5347), Color(0xFF13364C))
+                                        } else {
+                                            listOf(Color(0xFF008069), Color(0xFF00A884), Color(0xFF26C6DA))
+                                        }
+                                    )
+                                )
                         ) {
-                            Image(
-                                painter = rememberAsyncImagePainter(
-                                    model = "https://picsum.photos/seed/${user.uid}-cover/800/400"
-                                ),
-                                contentDescription = "Cover Image",
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(28.dp)),
-                                contentScale = ContentScale.Crop
-                            )
-
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -266,7 +290,7 @@ fun UserProfileScreen(
                                         Brush.verticalGradient(
                                             colors = listOf(
                                                 Color.Transparent,
-                                                (if (isDark) LiquidGlassColors.SubstrateDark1 else LiquidGlassColors.SubstrateLight1).copy(alpha = 0.72f)
+                                                (if (isDark) LiquidGlassColors.SubstrateDark1 else LiquidGlassColors.SubstrateLight1).copy(alpha = 0.65f)
                                             )
                                         )
                                     )
@@ -409,7 +433,11 @@ fun UserProfileScreen(
                         testTag = "user_profile_share_btn",
                         onClick = {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val clip = ClipData.newPlainText("Contact", "Contact: $contactName\nHandle: $handle\nPhone: $phoneNumber")
+                            val details = buildString {
+                                append("Contact: $contactName\nHandle: $handle")
+                                if (phoneNumber.isNotEmpty()) append("\nPhone: $phoneNumber")
+                            }
+                            val clip = ClipData.newPlainText("Contact", details)
                             clipboard.setPrimaryClip(clip)
                             Toast.makeText(context, "Contact card copied!", Toast.LENGTH_SHORT).show()
                         }
@@ -434,7 +462,7 @@ fun UserProfileScreen(
                 ) {
                     val tabTitles = listOf(
                         "About & Info",
-                        "Media (${sampleMediaUrls.size})",
+                        "Media (${sharedMediaMessages.size})",
                         "Groups (${commonGroups.size})"
                     )
                     tabTitles.forEachIndexed { index, title ->
@@ -544,41 +572,43 @@ fun UserProfileScreen(
                                     )
                                     Spacer(modifier = Modifier.height(8.dp))
 
-                                    // Phone
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 6.dp)
-                                    ) {
-                                        Icon(Icons.Default.Phone, contentDescription = null, tint = secondaryText, modifier = Modifier.size(20.dp))
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column {
-                                            Text(phoneNumber, color = primaryText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                            Text("Mobile Phone", color = secondaryText, fontSize = 11.sp)
+                                    // Phone (only show real phone if user added one)
+                                    if (phoneNumber.isNotEmpty()) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 6.dp)
+                                        ) {
+                                            Icon(Icons.Default.Phone, contentDescription = null, tint = secondaryText, modifier = Modifier.size(20.dp))
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column {
+                                                Text(phoneNumber, color = primaryText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                                Text("Mobile Phone", color = secondaryText, fontSize = 11.sp)
+                                            }
                                         }
+                                        HorizontalDivider(color = dividerColor, modifier = Modifier.padding(vertical = 4.dp))
                                     }
 
-                                    HorizontalDivider(color = dividerColor, modifier = Modifier.padding(vertical = 4.dp))
-
-                                    // Email
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 6.dp)
-                                    ) {
-                                        Icon(Icons.Default.Email, contentDescription = null, tint = secondaryText, modifier = Modifier.size(20.dp))
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column {
-                                            Text(user.email.ifEmpty { "$handle@sandbox.local" }, color = primaryText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                            Text("Email Address", color = secondaryText, fontSize = 11.sp)
+                                    // Email (if present)
+                                    if (emailAddress.isNotEmpty()) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 6.dp)
+                                        ) {
+                                            Icon(Icons.Default.Email, contentDescription = null, tint = secondaryText, modifier = Modifier.size(20.dp))
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column {
+                                                Text(emailAddress, color = primaryText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                                Text("Email Address", color = secondaryText, fontSize = 11.sp)
+                                            }
                                         }
+                                        HorizontalDivider(color = dividerColor, modifier = Modifier.padding(vertical = 4.dp))
                                     }
 
-                                    HorizontalDivider(color = dividerColor, modifier = Modifier.padding(vertical = 4.dp))
-
-                                    // Account Type
+                                    // Handle
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
@@ -588,8 +618,8 @@ fun UserProfileScreen(
                                         Icon(Icons.Default.VerifiedUser, contentDescription = null, tint = accentEmerald, modifier = Modifier.size(20.dp))
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column {
-                                            Text(user.accountLabel.ifEmpty { "Verified Sandbox User" }, color = primaryText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                            Text("Security Level", color = secondaryText, fontSize = 11.sp)
+                                            Text(handle, color = primaryText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                            Text("D messenger Handle", color = secondaryText, fontSize = 11.sp)
                                         }
                                     }
                                 }
@@ -608,7 +638,7 @@ fun UserProfileScreen(
                             ) {
                                 Column(modifier = Modifier.padding(16.dp)) {
                                     Text(
-                                        text = "NOTIFICATIONS & SECURITY",
+                                        text = "NOTIFICATIONS & PRIVACY",
                                         fontSize = 11.sp,
                                         letterSpacing = 0.8.sp,
                                         color = accentEmerald,
@@ -617,7 +647,9 @@ fun UserProfileScreen(
                                     Spacer(modifier = Modifier.height(8.dp))
 
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -634,9 +666,19 @@ fun UserProfileScreen(
                                         Switch(
                                             checked = isMuted,
                                             onCheckedChange = {
-                                                isMuted = it
-                                                Toast.makeText(context, if (it) "Notifications muted for $contactName" else "Notifications unmuted", Toast.LENGTH_SHORT).show()
+                                                if (directChatId.isNotEmpty()) {
+                                                    viewModel.toggleMuteChat(directChatId) { mutedNow ->
+                                                        Toast.makeText(
+                                                            context,
+                                                            if (mutedNow) "Notifications muted for $contactName" else "Notifications unmuted",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                } else {
+                                                    Toast.makeText(context, "Start a chat with $contactName first to mute notifications", Toast.LENGTH_SHORT).show()
+                                                }
                                             },
+                                            modifier = Modifier.testTag("user_profile_mute_switch"),
                                             colors = SwitchDefaults.colors(checkedThumbColor = accentEmerald, checkedTrackColor = accentEmerald.copy(alpha = 0.35f))
                                         )
                                     }
@@ -646,15 +688,18 @@ fun UserProfileScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
                                             .liquidClickable {
-                                                isBlocked = !isBlocked
-                                                Toast.makeText(
-                                                    context,
-                                                    if (isBlocked) "Blocked $contactName" else "Unblocked $contactName",
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
+                                                viewModel.toggleBlockUser(userId) { blockedNow ->
+                                                    Toast.makeText(
+                                                        context,
+                                                        if (blockedNow) "Blocked $contactName" else "Unblocked $contactName",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
                                             }
-                                            .padding(vertical = 6.dp),
+                                            .padding(vertical = 6.dp)
+                                            .testTag("user_profile_block_row"),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
@@ -677,10 +722,12 @@ fun UserProfileScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
                                             .liquidClickable {
                                                 Toast.makeText(context, "Report submitted for review. Thank you!", Toast.LENGTH_LONG).show()
                                             }
-                                            .padding(vertical = 6.dp),
+                                            .padding(vertical = 6.dp)
+                                            .testTag("user_profile_report_row"),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
@@ -709,36 +756,118 @@ fun UserProfileScreen(
                                 .padding(horizontal = 16.dp)
                         ) {
                             Text(
-                                text = "Photos & Files Shared in Chat",
+                                text = "Photos, Videos & Files Shared in Chat",
                                 fontSize = 13.sp,
                                 color = secondaryText,
                                 modifier = Modifier.padding(bottom = 12.dp)
                             )
-                            LazyVerticalGrid(
-                                columns = GridCells.Fixed(3),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(320.dp)
-                            ) {
-                                items(sampleMediaUrls) { mediaUrl ->
-                                    Box(
-                                        modifier = Modifier
-                                            .aspectRatio(1f)
-                                            .liquidGlass(
-                                                shape = RoundedCornerShape(14.dp),
-                                                alpha = glassAlpha,
-                                                borderAlpha = glassBorderAlpha,
-                                                tint = glassTint
-                                            )
-                                    ) {
-                                        Image(
-                                            painter = rememberAsyncImagePainter(model = mediaUrl),
-                                            contentDescription = "Shared Media",
-                                            modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),
-                                            contentScale = ContentScale.Crop
+                            if (sharedMediaMessages.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .liquidGlass(
+                                            shape = RoundedCornerShape(22.dp),
+                                            alpha = glassAlpha,
+                                            borderAlpha = glassBorderAlpha,
+                                            tint = glassTint
                                         )
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(24.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.PhotoLibrary,
+                                            contentDescription = null,
+                                            tint = secondaryText,
+                                            modifier = Modifier.size(40.dp)
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Text(
+                                            text = "No shared media or files yet",
+                                            color = secondaryText,
+                                            fontSize = 14.sp
+                                        )
+                                    }
+                                }
+                            } else {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(3),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 120.dp, max = 360.dp)
+                                ) {
+                                    items(sharedMediaMessages, key = { it.messageId }) { msg ->
+                                        Box(
+                                            modifier = Modifier
+                                                .aspectRatio(1f)
+                                                .liquidGlass(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    alpha = glassAlpha,
+                                                    borderAlpha = glassBorderAlpha,
+                                                    tint = glassTint
+                                                )
+                                                .clickable {
+                                                    if (msg.mediaType == "image" && !msg.mediaUrl.isNullOrBlank()) {
+                                                        previewMediaUrl = msg.mediaUrl
+                                                    } else if (directChatId.isNotEmpty()) {
+                                                        onNavigateToChat(directChatId)
+                                                    }
+                                                },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            when (msg.mediaType) {
+                                                "image" -> {
+                                                    Image(
+                                                        painter = rememberAsyncImagePainter(model = msg.mediaUrl),
+                                                        contentDescription = "Shared Photo",
+                                                        modifier = Modifier.fillMaxSize().clip(RoundedCornerShape(14.dp)),
+                                                        contentScale = ContentScale.Crop
+                                                    )
+                                                }
+                                                "video" -> {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxSize()
+                                                            .clip(RoundedCornerShape(14.dp))
+                                                            .background(Color(0xFF0F2027)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.PlayCircleFilled,
+                                                            contentDescription = "Shared Video",
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(34.dp)
+                                                        )
+                                                    }
+                                                }
+                                                else -> {
+                                                    Column(
+                                                        modifier = Modifier.padding(8.dp),
+                                                        horizontalAlignment = Alignment.CenterHorizontally
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.InsertDriveFile,
+                                                            contentDescription = "Shared File",
+                                                            tint = accentEmerald,
+                                                            modifier = Modifier.size(28.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.height(4.dp))
+                                                        Text(
+                                                            text = msg.fileName.ifEmpty { "File" },
+                                                            fontSize = 10.sp,
+                                                            color = primaryText,
+                                                            maxLines = 2,
+                                                            textAlign = TextAlign.Center
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -866,6 +995,31 @@ fun UserProfileScreen(
                         fontSize = 12.sp
                     )
                 }
+            }
+        }
+    }
+
+    // Shared Media Lightbox Dialog
+    previewMediaUrl?.let { mediaUrl ->
+        Dialog(
+            onDismissRequest = { previewMediaUrl = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.92f))
+                    .clickable { previewMediaUrl = null },
+                contentAlignment = Alignment.Center
+            ) {
+                Image(
+                    painter = rememberAsyncImagePainter(model = mediaUrl),
+                    contentDescription = "Shared Photo Preview",
+                    modifier = Modifier
+                        .fillMaxWidth(0.94f)
+                        .clip(RoundedCornerShape(18.dp)),
+                    contentScale = ContentScale.Fit
+                )
             }
         }
     }

@@ -988,6 +988,7 @@ fun AppLockScreen(
                     Button(
                         onClick = {
                             showForgotPinDialog = false
+                            viewModel.setAppLockPin("")
                             viewModel.setAppLockEnabled(false)
                             viewModel.unlockApp()
                             Toast.makeText(context, "App Lock reset. Please set a new PIN in Settings.", Toast.LENGTH_LONG).show()

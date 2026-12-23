@@ -267,7 +267,9 @@ fun MessageInput(
     onToggleEmojiPicker: (() -> Unit)? = null,
     onEmojiSelected: ((String) -> Unit)? = null,
     isDarkTheme: Boolean = false,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    accentStartColor: Color = Color(0xFF00A884),
+    accentEndColor: Color = Color(0xFF00C896)
 ) {
     var internalShowEmojiPicker by remember { mutableStateOf(false) }
     val isEmojiPickerVisible = showEmojiPicker || internalShowEmojiPicker
@@ -311,7 +313,6 @@ fun MessageInput(
                     },
                     enabled = enabled,
                     modifier = Modifier
-                        .size(38.dp)
                         .semantics { contentDescription = "Toggle Emoji Picker" }
                         .testTag("emoji_picker_button")
                 ) {
@@ -362,7 +363,6 @@ fun MessageInput(
                         onClick = onAttachClick,
                         enabled = enabled,
                         modifier = Modifier
-                            .size(38.dp)
                             .semantics { contentDescription = "Attach File or Media" }
                     ) {
                         Icon(
@@ -382,7 +382,6 @@ fun MessageInput(
                         onClick = onCameraClick,
                         enabled = enabled,
                         modifier = Modifier
-                            .size(38.dp)
                             .semantics { contentDescription = "Take Photo or Video" }
                     ) {
                         Icon(
@@ -404,8 +403,8 @@ fun MessageInput(
                     .size(48.dp)
                     .liquidGlassAccent(
                         shape = CircleShape,
-                        startColor = Color(0xFF00A884),
-                        endColor = Color(0xFF00C896),
+                        startColor = accentStartColor,
+                        endColor = accentEndColor,
                         alpha = if (enabled) 0.95f else 0.5f,
                         borderAlpha = 0.65f
                     )
@@ -496,7 +495,9 @@ fun MessageInput(
     onAttachClick: (() -> Unit)? = null,
     onCameraClick: (() -> Unit)? = null,
     isDarkTheme: Boolean = false,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    accentStartColor: Color = Color(0xFF00A884),
+    accentEndColor: Color = Color(0xFF00C896)
 ) {
     var textInput by remember { mutableStateOf("") }
     var showEmojiPicker by remember { mutableStateOf(false) }
@@ -529,6 +530,8 @@ fun MessageInput(
             textInput += emoji
         },
         isDarkTheme = isDarkTheme,
-        enabled = enabled
+        enabled = enabled,
+        accentStartColor = accentStartColor,
+        accentEndColor = accentEndColor
     )
 }

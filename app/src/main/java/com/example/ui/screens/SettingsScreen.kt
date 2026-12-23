@@ -72,10 +72,31 @@ fun SettingsScreen(
     val appUpdateState by viewModel.appUpdateState.collectAsState()
 
     val selectedChatThemeId by viewModel.selectedChatTheme.collectAsStateWithLifecycle()
+    val selectedBubbleAccentId by viewModel.selectedBubbleAccent.collectAsStateWithLifecycle()
+    val customWallpaperUri by viewModel.customWallpaperUri.collectAsStateWithLifecycle()
     val activeThemePreset = remember(selectedChatThemeId) {
         com.example.data.models.ChatThemeManager.getPresetById(selectedChatThemeId)
     }
+    val activeBubbleAccent = remember(selectedBubbleAccentId) {
+        com.example.data.models.ChatThemeManager.getBubbleAccentById(selectedBubbleAccentId)
+    }
     var showThemeDialog by remember { mutableStateOf(false) }
+
+    val customWallpaperPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            } catch (_: Exception) {}
+            viewModel.setCustomWallpaperUri(uri.toString())
+            viewModel.setChatTheme("custom_wallpaper")
+            Toast.makeText(context, "Custom chat wallpaper applied!", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     var nameInput by remember { mutableStateOf(currentUser?.name ?: "") }
     var aboutInput by remember { mutableStateOf(currentUser?.about ?: "") }
@@ -102,6 +123,7 @@ fun SettingsScreen(
     val selectedImageUri by viewModel.selectedImageUri.collectAsState()
 
     var showPinSetupModal by remember { mutableStateOf(false) }
+    var pendingEnableBiometricAfterPin by remember { mutableStateOf(false) }
     var setupPinInput by remember { mutableStateOf("") }
     var setupPinConfirm by remember { mutableStateOf("") }
     var setupPinError by remember { mutableStateOf("") }
@@ -123,7 +145,7 @@ fun SettingsScreen(
     }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+        contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             val uriStr = uri.toString()
@@ -480,7 +502,11 @@ fun SettingsScreen(
                         Button(
                             onClick = {
                                 viewModel.setSystemPickerActive(true)
-                                imagePickerLauncher.launch("image/*")
+                                imagePickerLauncher.launch(
+                                    androidx.activity.result.PickVisualMediaRequest(
+                                        ActivityResultContracts.PickVisualMedia.ImageOnly
+                                    )
+                                )
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1E2A30)),
                             shape = RoundedCornerShape(14.dp),
@@ -716,7 +742,8 @@ fun SettingsScreen(
                         Switch(
                             checked = isAppLockEnabled,
                             onCheckedChange = { enabled ->
-                                if (enabled && appLockPin.isEmpty()) {
+                                if (enabled && appLockPin.length != 4) {
+                                    pendingEnableBiometricAfterPin = false
                                     showPinSetupModal = true
                                 } else {
                                     viewModel.setAppLockEnabled(enabled)
@@ -726,7 +753,8 @@ fun SettingsScreen(
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
                                 checkedTrackColor = Color(0xFF00A884)
-                            )
+                            ),
+                            modifier = Modifier.testTag("app_lock_switch")
                         )
                     }
 
@@ -736,8 +764,12 @@ fun SettingsScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
                             .background(primaryText.copy(alpha = 0.06f))
-                            .clickable { showPinSetupModal = true }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                            .clickable {
+                                pendingEnableBiometricAfterPin = false
+                                showPinSetupModal = true
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .testTag("setup_pin_row"),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -745,13 +777,13 @@ fun SettingsScreen(
                             Icon(Icons.Default.Pin, contentDescription = null, tint = Color(0xFF008069))
                             Column {
                                 Text(
-                                    text = if (appLockPin.isEmpty()) "Setup 4-Digit PIN" else "Change 4-Digit PIN",
+                                    text = if (appLockPin.length != 4) "Create 4-Digit PIN" else "Change 4-Digit PIN",
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = primaryText
                                 )
                                 Text(
-                                    text = if (appLockPin.isEmpty()) "No PIN configured" else "PIN code set (****)",
+                                    text = if (appLockPin.length != 4) "Required before enabling App Lock" else "Custom PIN configured (****)",
                                     fontSize = 11.sp,
                                     color = secondaryText
                                 )
@@ -782,8 +814,14 @@ fun SettingsScreen(
                         Switch(
                             checked = isBiometricEnabled,
                             onCheckedChange = { enabled ->
-                                viewModel.setBiometricEnabled(enabled)
-                                Toast.makeText(context, if (enabled) "Biometric unlock enabled" else "Biometric unlock disabled", Toast.LENGTH_SHORT).show()
+                                if (enabled && appLockPin.length != 4) {
+                                    pendingEnableBiometricAfterPin = true
+                                    showPinSetupModal = true
+                                    Toast.makeText(context, "Create a 4-digit PIN first to enable Biometric Unlock", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    viewModel.setBiometricEnabled(enabled)
+                                    Toast.makeText(context, if (enabled) "Biometric unlock enabled" else "Biometric unlock disabled", Toast.LENGTH_SHORT).show()
+                                }
                             },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
@@ -919,14 +957,15 @@ fun SettingsScreen(
                 AlertDialog(
                     onDismissRequest = {
                         showPinSetupModal = false
+                        pendingEnableBiometricAfterPin = false
                         setupPinInput = ""
                         setupPinConfirm = ""
                         setupPinError = ""
                     },
-                    title = { Text("Setup 4-Digit App Lock PIN", color = Color(0xFF075E54), fontWeight = FontWeight.Bold) },
+                    title = { Text("Create Your 4-Digit PIN", color = Color(0xFF075E54), fontWeight = FontWeight.Bold) },
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text("Create a 4-digit passcode to lock and secure your app conversations.", fontSize = 13.sp, color = Color.DarkGray)
+                            Text("Choose your own 4-digit passcode to lock and unlock D messenger.", fontSize = 13.sp, color = Color.DarkGray)
 
                             OutlinedTextField(
                                 value = setupPinInput,
@@ -934,8 +973,10 @@ fun SettingsScreen(
                                 label = { Text("Enter 4-Digit PIN") },
                                 singleLine = true,
                                 visualTransformation = PasswordVisualTransformation(),
-                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-                                modifier = Modifier.fillMaxWidth()
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pin_setup_input")
                             )
 
                             OutlinedTextField(
@@ -944,8 +985,10 @@ fun SettingsScreen(
                                 label = { Text("Confirm 4-Digit PIN") },
                                 singleLine = true,
                                 visualTransformation = PasswordVisualTransformation(),
-                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-                                modifier = Modifier.fillMaxWidth()
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("pin_setup_confirm_input")
                             )
 
                             if (setupPinError.isNotEmpty()) {
@@ -965,13 +1008,23 @@ fun SettingsScreen(
                                     return@Button
                                 }
                                 viewModel.setAppLockEnabled(true, setupPinInput)
+                                if (pendingEnableBiometricAfterPin) {
+                                    viewModel.setBiometricEnabled(true)
+                                }
+                                val bioAlsoEnabled = pendingEnableBiometricAfterPin
+                                pendingEnableBiometricAfterPin = false
                                 showPinSetupModal = false
                                 setupPinInput = ""
                                 setupPinConfirm = ""
                                 setupPinError = ""
-                                Toast.makeText(context, "4-Digit PIN saved & App Lock enabled!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(
+                                    context,
+                                    if (bioAlsoEnabled) "Custom PIN saved & Biometric Lock enabled!" else "Custom 4-Digit PIN saved & App Lock enabled!",
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF075E54))
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF075E54)),
+                            modifier = Modifier.testTag("pin_setup_save_button")
                         ) {
                             Text("Save PIN & Enable Lock")
                         }
@@ -979,6 +1032,7 @@ fun SettingsScreen(
                     dismissButton = {
                         TextButton(onClick = {
                             showPinSetupModal = false
+                            pendingEnableBiometricAfterPin = false
                             setupPinInput = ""
                             setupPinConfirm = ""
                             setupPinError = ""
@@ -1184,31 +1238,115 @@ fun SettingsScreen(
                     }
 
                     Text(
-                        text = "Customize the background theme for all your chat screens. Your selection is automatically synced with Firestore across all your devices.",
+                        text = "Customize chat wallpapers and outgoing bubble colors across all conversations.",
                         fontSize = 12.sp,
                         color = secondaryText
                     )
 
-                    Button(
-                        onClick = { showThemeDialog = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366)),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .testTag("choose_chat_theme_btn")
+                    Text(
+                        text = "Bubble Accent Color (${activeBubbleAccent.name})",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = primaryText
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Wallpaper,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Choose Chat Theme (${activeThemePreset.name})",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
-                        )
+                        com.example.data.models.ChatThemeManager.BUBBLE_ACCENTS.forEach { accent ->
+                            val isSelected = accent.id == selectedBubbleAccentId
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        androidx.compose.ui.graphics.Brush.linearGradient(
+                                            listOf(accent.startColor, accent.endColor)
+                                        )
+                                    )
+                                    .border(
+                                        width = if (isSelected) 3.dp else 1.dp,
+                                        color = if (isSelected) primaryText else secondaryText.copy(alpha = 0.35f),
+                                        shape = CircleShape
+                                    )
+                                    .clickable {
+                                        viewModel.setBubbleAccent(accent.id)
+                                        Toast.makeText(context, "Bubble accent: ${accent.name}", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .testTag("settings_bubble_accent_${accent.id}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = accent.name,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { showThemeDialog = true },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00A884)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("choose_chat_theme_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Wallpaper,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Wallpapers",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                viewModel.setSystemPickerActive(true)
+                                customWallpaperPickerLauncher.launch(
+                                    androidx.activity.result.PickVisualMediaRequest(
+                                        ActivityResultContracts.PickVisualMedia.ImageOnly
+                                    )
+                                )
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = primaryText),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF00A884).copy(alpha = 0.6f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_pick_custom_wallpaper_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AddPhotoAlternate,
+                                contentDescription = null,
+                                tint = Color(0xFF00A884),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (customWallpaperUri.isNotBlank() && selectedChatThemeId == "custom_wallpaper") "Change Photo" else "Custom Photo",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
                     }
                 }
             }
@@ -1222,8 +1360,8 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Default.Palette, contentDescription = null, tint = Color(0xFF075E54))
-                            Text("Select Chat Background Theme", fontWeight = FontWeight.Bold, color = Color(0xFF075E54))
+                            Icon(Icons.Default.Palette, contentDescription = null, tint = Color(0xFF00A884))
+                            Text("Select Chat Background Theme", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                         }
                     },
                     text = {
@@ -1234,9 +1372,9 @@ fun SettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Text(
-                                text = "Choose from 12 custom predefined themes. Saved to Firestore in real-time.",
+                                text = "Choose a wallpaper preset or custom photo. Synced across your devices.",
                                 fontSize = 12.sp,
-                                color = Color.DarkGray
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
 
                             val presets = com.example.data.models.ChatThemeManager.PRESETS
@@ -1266,9 +1404,19 @@ fun SettingsScreen(
                                                         shape = RoundedCornerShape(10.dp)
                                                     )
                                                     .clickable {
-                                                        viewModel.setChatTheme(preset.id)
-                                                        showThemeDialog = false
-                                                        Toast.makeText(context, "Chat theme set to '${preset.name}'!", Toast.LENGTH_SHORT).show()
+                                                        if (preset.id == "custom_wallpaper") {
+                                                            showThemeDialog = false
+                                                            viewModel.setSystemPickerActive(true)
+                                                            customWallpaperPickerLauncher.launch(
+                                                                androidx.activity.result.PickVisualMediaRequest(
+                                                                    ActivityResultContracts.PickVisualMedia.ImageOnly
+                                                                )
+                                                            )
+                                                        } else {
+                                                            viewModel.setChatTheme(preset.id)
+                                                            showThemeDialog = false
+                                                            Toast.makeText(context, "Chat theme set to '${preset.name}'!", Toast.LENGTH_SHORT).show()
+                                                        }
                                                     }
                                                     .padding(4.dp),
                                                 contentAlignment = Alignment.Center
@@ -1307,11 +1455,11 @@ fun SettingsScreen(
                     },
                     confirmButton = {
                         TextButton(onClick = { showThemeDialog = false }) {
-                            Text("Close", color = Color(0xFF075E54), fontWeight = FontWeight.Bold)
+                            Text("Close", color = Color(0xFF00A884), fontWeight = FontWeight.Bold)
                         }
                     },
                     shape = RoundedCornerShape(18.dp),
-                    containerColor = Color.White
+                    containerColor = MaterialTheme.colorScheme.surface
                 )
             }
                     }

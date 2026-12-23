@@ -124,6 +124,7 @@ class MainActivity : FragmentActivity() {
                     val incomingCallSignal by viewModel.incomingCallSignalState.collectAsState()
                     val isAppLocked by viewModel.isAppLocked.collectAsState()
                     val isAppLockEnabled by viewModel.isAppLockEnabled.collectAsState()
+                    val hasCustomPin by viewModel.hasCustomPin.collectAsState()
 
                     Scaffold(
                         modifier = Modifier.fillMaxSize(),
@@ -147,9 +148,6 @@ class MainActivity : FragmentActivity() {
                                         incomingCallSignal?.let { incoming ->
                                             viewModel.declineCall(incoming.callId)
                                         }
-                                    },
-                                    onSimulateCallWaiting = {
-                                        viewModel.simulateIncomingCall("Kasun Perera", isVideo = false)
                                     }
                                 )
                             } else if (incomingCallSignal != null) {
@@ -312,7 +310,7 @@ class MainActivity : FragmentActivity() {
                                 }
                             }
 
-                            if (currentUser != null && isAppLockEnabled && isAppLocked) {
+                            if (currentUser != null && isAppLockEnabled && isAppLocked && hasCustomPin) {
                                 AppLockScreen(
                                     viewModel = viewModel,
                                     onUnlocked = {

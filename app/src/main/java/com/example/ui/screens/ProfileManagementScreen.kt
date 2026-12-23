@@ -6,6 +6,7 @@ import com.example.ui.theme.LiquidGlassColors
 import com.example.ui.theme.liquidGlass
 import com.example.ui.theme.liquidGlassAccent
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -76,7 +77,7 @@ fun ProfileManagementScreen(
     }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+        contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) {
             val uriStr = uri.toString()
@@ -199,13 +200,16 @@ fun ProfileManagementScreen(
                         // Camera / Pick Photo Floating Action Button
                         Box(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(36.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFF075E54))
                                 .border(2.dp, Color.White, CircleShape)
                                 .clickable {
                                     viewModel.setSystemPickerActive(true)
-                                    imagePickerLauncher.launch("image/*")
+                                    imagePickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
                                 }
                                 .semantics { contentDescription = "Change Profile Picture" }
                                 .testTag("change_profile_photo_fab"),
@@ -228,12 +232,16 @@ fun ProfileManagementScreen(
                         OutlinedButton(
                             onClick = {
                                 viewModel.setSystemPickerActive(true)
-                                imagePickerLauncher.launch("image/*")
+                                imagePickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
                             },
                             shape = RoundedCornerShape(14.dp),
                             border = androidx.compose.foundation.BorderStroke(1.dp, secondaryText.copy(alpha = 0.45f)),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = primaryText),
-                            modifier = Modifier.testTag("pick_gallery_photo_btn")
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("pick_gallery_photo_btn")
                         ) {
                             Icon(Icons.Default.Image, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color(0xFF008069))
                             Spacer(modifier = Modifier.width(6.dp))

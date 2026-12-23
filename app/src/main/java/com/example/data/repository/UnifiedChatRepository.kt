@@ -68,6 +68,9 @@ class UnifiedChatRepository(
     private var activeContactListenerRegistration: ListenerRegistration? = null
     private var activeContactListenerUid: String? = null
     private var updateListener: ListenerRegistration? = null
+    private var starredListener: ListenerRegistration? = null
+    private var communitiesListener: ListenerRegistration? = null
+    private var userSettingsListener: ListenerRegistration? = null
     private val activeMessageListeners = ConcurrentHashMap<String, ListenerRegistration>()
 
     // Pagination state
@@ -104,6 +107,27 @@ class UnifiedChatRepository(
     private val themePrefs = context.getSharedPreferences("messenger_theme_prefs", Context.MODE_PRIVATE)
     private val _chatTheme = MutableStateFlow(themePrefs.getString("user_chat_theme", "liquid_glass") ?: "liquid_glass")
     override val chatThemeFlow: StateFlow<String> = _chatTheme.asStateFlow()
+
+    private val _bubbleAccent = MutableStateFlow(themePrefs.getString("user_bubble_accent", "emerald") ?: "emerald")
+    override val bubbleAccentFlow: StateFlow<String> = _bubbleAccent.asStateFlow()
+
+    private val _customWallpaperUri = MutableStateFlow(themePrefs.getString("user_custom_wallpaper", "") ?: "")
+    override val customWallpaperUriFlow: StateFlow<String> = _customWallpaperUri.asStateFlow()
+
+    private val _blockedUserIds = MutableStateFlow(
+        themePrefs.getStringSet("blocked_user_ids", emptySet())?.toSet() ?: emptySet()
+    )
+    override val blockedUserIdsFlow: StateFlow<Set<String>> = _blockedUserIds.asStateFlow()
+
+    private val _mutedChatIds = MutableStateFlow(
+        themePrefs.getStringSet("muted_chat_ids", emptySet())?.toSet() ?: emptySet()
+    )
+    override val mutedChatIdsFlow: StateFlow<Set<String>> = _mutedChatIds.asStateFlow()
+
+    private val _pinnedChatIds = MutableStateFlow(
+        themePrefs.getStringSet("pinned_chat_ids", emptySet())?.toSet() ?: emptySet()
+    )
+    override val pinnedChatIdsFlow: StateFlow<Set<String>> = _pinnedChatIds.asStateFlow()
 
     private val _currentLocalUserId = MutableStateFlow<String?>(sharedPrefs.getString("local_user_id", null))
 
@@ -268,6 +292,10 @@ class UnifiedChatRepository(
 
     override val callLogsFlow: Flow<List<CallLog>> = localDb.callLogDao().getAllCallLogs()
 
+    override val starredMessagesFlow: Flow<List<StarredMessageEntry>> = localDb.starredMessageDao().getAllStarredMessages()
+
+    override val communitiesFlow: Flow<List<Community>> = localDb.communityDao().getAllCommunities()
+
     private fun normalizeUsername(raw: String): String {
         return raw.lowercase().trim().replace(" ", "").removePrefix("@")
     }
@@ -353,8 +381,23 @@ class UnifiedChatRepository(
             "timestamp" to message.timestamp,
             "status" to message.status.name,
             "expiresAt" to message.expiresAt,
-            "reactions" to message.reactions
+            "reactions" to message.reactions,
+            "isEdited" to message.isEdited,
+            "editedAt" to message.editedAt,
+            "mediaType" to message.mediaType.ifBlank { "text" }
         )
+        if (message.forwardedFrom.isNotBlank()) {
+            map["forwardedFrom"] = message.forwardedFrom.take(120)
+        }
+        if (message.fileName.isNotBlank()) {
+            map["fileName"] = message.fileName.take(255)
+        }
+        if (message.mediaType == "poll") {
+            map["pollQuestion"] = message.pollQuestion.take(300)
+            map["pollOptionsJson"] = message.pollOptionsJson.take(2000)
+            map["pollAllowMultiple"] = message.pollAllowMultiple
+            map["pollVotes"] = message.pollVotes
+        }
         message.mediaUrl?.takeIf { it.isNotBlank() }?.let {
             map["mediaUrl"] = it.take(1500)
         }
@@ -378,7 +421,11 @@ class UnifiedChatRepository(
         return map
     }
 
-    private fun parseMessageDoc(doc: DocumentSnapshot, fallbackChatId: String): Message? {
+    private fun parseMessageDoc(
+        doc: DocumentSnapshot,
+        fallbackChatId: String,
+        starredIds: Set<String> = emptySet()
+    ): Message? {
         return try {
             val messageId = doc.id
             val cId = doc.getString("chatId")?.ifEmpty { fallbackChatId } ?: fallbackChatId
@@ -394,6 +441,25 @@ class UnifiedChatRepository(
             val reactionsMap = reactionsRaw?.entries?.mapNotNull { (k, v) ->
                 if (k is String && v is String) k to v else null
             }?.toMap() ?: emptyMap()
+            val isEdited = doc.getBoolean("isEdited") ?: false
+            val editedAt = doc.getLong("editedAt") ?: 0L
+            val forwardedFrom = doc.getString("forwardedFrom") ?: ""
+            val rawMediaType = doc.getString("mediaType")
+            val mediaType = when {
+                !rawMediaType.isNullOrBlank() -> rawMediaType
+                !mediaUrl.isNullOrBlank() && (mediaUrl.contains("audio") || mediaUrl.endsWith(".m4a") || mediaUrl.endsWith(".mp3")) -> "audio"
+                !mediaUrl.isNullOrBlank() && (mediaUrl.contains("video") || mediaUrl.endsWith(".mp4")) -> "video"
+                !mediaUrl.isNullOrBlank() -> "image"
+                else -> "text"
+            }
+            val fileName = doc.getString("fileName") ?: ""
+            val pollQuestion = doc.getString("pollQuestion") ?: ""
+            val pollOptionsJson = doc.getString("pollOptionsJson") ?: ""
+            val pollAllowMultiple = doc.getBoolean("pollAllowMultiple") ?: false
+            val pollVotesRaw = doc.get("pollVotes") as? Map<*, *>
+            val pollVotesMap = pollVotesRaw?.entries?.mapNotNull { (k, v) ->
+                if (k is String && v is String) k to v else null
+            }?.toMap() ?: emptyMap()
 
             Message(
                 messageId = messageId,
@@ -405,7 +471,17 @@ class UnifiedChatRepository(
                 status = status,
                 mediaUrl = mediaUrl,
                 expiresAt = expiresAt,
-                reactions = reactionsMap
+                reactions = reactionsMap,
+                isEdited = isEdited,
+                editedAt = editedAt,
+                forwardedFrom = forwardedFrom,
+                mediaType = mediaType,
+                fileName = fileName,
+                isStarred = starredIds.contains(messageId),
+                pollQuestion = pollQuestion,
+                pollOptionsJson = pollOptionsJson,
+                pollAllowMultiple = pollAllowMultiple,
+                pollVotes = pollVotesMap
             )
         } catch (ex: Exception) {
             Log.e(tag, "Failed to parse message from Firestore: ${doc.id}", ex)
@@ -494,12 +570,13 @@ class UnifiedChatRepository(
                     val now = System.currentTimeMillis()
                     val toUpsert = mutableListOf<Message>()
                     val deliveryUpdates = mutableListOf<String>()
+                    val starredIds = localDb.starredMessageDao().getStarredMessageIds().toHashSet()
 
                     for (dc in snapshot.documentChanges) {
                         if (dc.type == com.google.firebase.firestore.DocumentChange.Type.REMOVED) {
                             localDb.messageDao().deleteMessageById(dc.document.id)
                         } else {
-                            val parsed = parseMessageDoc(dc.document, chatId) ?: continue
+                            val parsed = parseMessageDoc(dc.document, chatId, starredIds) ?: continue
                             if (parsed.expiresAt in 1..now) {
                                 localDb.messageDao().deleteMessageById(parsed.messageId)
                                 continue
@@ -605,7 +682,8 @@ class UnifiedChatRepository(
                         .get()
                 )
 
-                val older = snapshot.documents.mapNotNull { parseMessageDoc(it, chatId) }
+                val starredIds = localDb.starredMessageDao().getStarredMessageIds().toHashSet()
+                val older = snapshot.documents.mapNotNull { parseMessageDoc(it, chatId, starredIds) }
                 if (older.isNotEmpty()) {
                     localDb.messageDao().insertMessages(older)
                     val newOldest = older.minOf { it.timestamp }
@@ -1145,7 +1223,7 @@ class UnifiedChatRepository(
                 contactPhotoUrl = contact.photoUrl,
                 lastMessage = existingChat?.lastMessage ?: "Tap to send a message",
                 lastMessageTime = now,
-                unreadCount = 0
+                unreadCount = existingChat?.unreadCount ?: 0
             )
             localDb.chatDao().insertChat(newChat)
 
@@ -1171,10 +1249,24 @@ class UnifiedChatRepository(
         return chatId
     }
 
-    override suspend fun sendMessage(chatId: String, text: String, mediaUrl: String?) {
+    override suspend fun sendMessage(
+        chatId: String,
+        text: String,
+        mediaUrl: String?,
+        mediaType: String,
+        fileName: String,
+        forwardedFrom: String
+    ) {
         val uid = currentUserId ?: ensureDefaultUserLoggedIn() ?: "user_me"
         val senderProfile = localDb.userDao().getUserById(uid)
         val senderName = senderProfile?.name ?: "Me"
+        val resolvedMediaType = when {
+            mediaType.isNotBlank() && mediaType != "text" -> mediaType
+            !mediaUrl.isNullOrBlank() && (mediaUrl.contains("audio") || mediaUrl.endsWith(".m4a") || mediaUrl.endsWith(".mp3")) -> "audio"
+            !mediaUrl.isNullOrBlank() && (mediaUrl.contains("video") || mediaUrl.endsWith(".mp4")) -> "video"
+            !mediaUrl.isNullOrBlank() -> "image"
+            else -> "text"
+        }
 
         withContext(Dispatchers.IO) {
             val now = System.currentTimeMillis()
@@ -1196,7 +1288,10 @@ class UnifiedChatRepository(
                 timestamp = now,
                 status = MessageStatus.SENT,
                 mediaUrl = mediaUrl,
-                expiresAt = expiresAt
+                expiresAt = expiresAt,
+                forwardedFrom = forwardedFrom,
+                mediaType = resolvedMediaType,
+                fileName = fileName
             )
 
             localDb.messageDao().insertMessage(sentMessage)
@@ -1205,9 +1300,18 @@ class UnifiedChatRepository(
                 chatId.split("_").firstOrNull { it != uid } ?: ""
             } else ""
 
+            val summaryText = when {
+                text.isNotBlank() -> text
+                resolvedMediaType == "video" -> "🎬 Video"
+                resolvedMediaType == "file" -> "📎 ${fileName.ifBlank { "Document" }}"
+                resolvedMediaType == "audio" -> "🎤 Voice Message"
+                !mediaUrl.isNullOrBlank() -> "📸 Photo"
+                else -> ""
+            }
+
             if (existingChat != null) {
                 val updatedChat = existingChat.copy(
-                    lastMessage = text,
+                    lastMessage = summaryText,
                     lastMessageTime = now
                 )
                 localDb.chatDao().insertChat(updatedChat)
@@ -1218,7 +1322,7 @@ class UnifiedChatRepository(
                     contactId = recipientId.ifEmpty { "chat" },
                     contactName = recipientUser?.name ?: "Chat",
                     contactPhotoUrl = recipientUser?.photoUrl ?: "",
-                    lastMessage = text,
+                    lastMessage = summaryText,
                     lastMessageTime = now,
                     unreadCount = 0
                 )
@@ -1232,12 +1336,19 @@ class UnifiedChatRepository(
                 val msgRef = chatRef.collection("messages").document(messageId)
                 try {
                     val batch = db.batch()
+                    val unreadIncrements = mutableMapOf<String, Any>()
+                    members.filter { it != uid && it.isNotBlank() }.forEach { otherUid ->
+                        unreadIncrements[otherUid] = FieldValue.increment(1L)
+                    }
                     val chatUpdate = mutableMapOf<String, Any>(
                         "chatId" to chatId,
                         "members" to members,
-                        "lastMessage" to text.take(2000),
+                        "lastMessage" to summaryText.take(2000),
                         "lastMessageTime" to now
                     )
+                    if (unreadIncrements.isNotEmpty()) {
+                        chatUpdate["unreadCounts"] = unreadIncrements
+                    }
                     if (existingChat == null && recipientId.isNotEmpty()) {
                         val recipientUser = localDb.userDao().getUserById(recipientId)
                         chatUpdate["contactId"] = recipientId
@@ -1254,7 +1365,7 @@ class UnifiedChatRepository(
                             "recipientId" to recipientId,
                             "senderId" to uid,
                             "senderName" to senderName.take(100),
-                            "text" to text.take(2000),
+                            "text" to summaryText.take(2000),
                             "chatId" to chatId,
                             "timestamp" to now
                         )
@@ -1271,6 +1382,374 @@ class UnifiedChatRepository(
 
             if (isBotRecipient) {
                 triggerSandboxAutoReply(chatId, text)
+            }
+        }
+    }
+
+    override suspend fun editMessage(chatId: String, messageId: String, newText: String) {
+        val uid = currentUserId ?: return
+        val trimmed = newText.trim()
+        if (trimmed.isEmpty()) return
+        withContext(Dispatchers.IO) {
+            val existingMsg = localDb.messageDao().getMessageById(messageId) ?: return@withContext
+            if (existingMsg.senderId != uid) return@withContext
+            val now = System.currentTimeMillis()
+            localDb.messageDao().updateMessageEdited(messageId, trimmed, now)
+
+            val allMsgs = localDb.messageDao().getRawMessagesForChat(chatId)
+            val isLatest = allMsgs.maxByOrNull { it.timestamp }?.messageId == messageId
+            if (isLatest) {
+                val chat = localDb.chatDao().getChatById(chatId)
+                if (chat != null) {
+                    localDb.chatDao().insertChat(chat.copy(lastMessage = trimmed))
+                }
+            }
+
+            val db = firestore
+            if (isCloudSyncEnabled && db != null) {
+                val msgPath = "chats/$chatId/messages/$messageId"
+                try {
+                    val batch = db.batch()
+                    batch.update(
+                        db.collection("chats").document(chatId).collection("messages").document(messageId),
+                        mapOf(
+                            "text" to trimmed.take(5000),
+                            "isEdited" to true,
+                            "editedAt" to now
+                        )
+                    )
+                    if (isLatest) {
+                        batch.update(
+                            db.collection("chats").document(chatId),
+                            mapOf("lastMessage" to trimmed.take(2000))
+                        )
+                    }
+                    Tasks.await(batch.commit())
+                } catch (e: Exception) {
+                    FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, msgPath)
+                }
+            }
+        }
+    }
+
+    override suspend fun forwardMessage(message: Message, targetChatIds: List<String>) {
+        if (targetChatIds.isEmpty()) return
+        val forwardOrigin = message.forwardedFrom.ifBlank {
+            message.senderName.ifBlank { "Forwarded message" }
+        }
+        val cleanText = message.text
+        targetChatIds.distinct().forEach { targetChatId ->
+            sendMessage(
+                chatId = targetChatId,
+                text = cleanText,
+                mediaUrl = message.mediaUrl,
+                mediaType = message.mediaType,
+                fileName = message.fileName,
+                forwardedFrom = forwardOrigin
+            )
+        }
+    }
+
+    override suspend fun toggleStarMessage(chatId: String, message: Message): Boolean {
+        val uid = currentUserId ?: return false
+        return withContext(Dispatchers.IO) {
+            val currentlyStarred = localDb.starredMessageDao().getStarredMessageIds().contains(message.messageId)
+            val newStarred = !currentlyStarred
+            localDb.messageDao().setMessageStarred(message.messageId, newStarred)
+            val chatName = localDb.chatDao().getChatById(chatId)?.contactName ?: "Chat"
+
+            if (newStarred) {
+                val starredAt = System.currentTimeMillis()
+                val entry = StarredMessageEntry(
+                    messageId = message.messageId,
+                    chatId = chatId,
+                    chatName = chatName,
+                    senderId = message.senderId,
+                    senderName = message.senderName,
+                    text = message.text,
+                    mediaUrl = message.mediaUrl,
+                    mediaType = message.mediaType,
+                    fileName = message.fileName,
+                    timestamp = message.timestamp,
+                    starredAt = starredAt
+                )
+                localDb.starredMessageDao().insertStarredMessage(entry)
+
+                val db = firestore
+                if (isCloudSyncEnabled && db != null) {
+                    val path = "users/$uid/starred_messages/${message.messageId}"
+                    val payload = mutableMapOf<String, Any>(
+                        "messageId" to entry.messageId,
+                        "chatId" to entry.chatId,
+                        "chatName" to entry.chatName.take(120),
+                        "senderId" to entry.senderId,
+                        "senderName" to entry.senderName.take(120),
+                        "text" to entry.text.take(5000),
+                        "mediaType" to entry.mediaType,
+                        "timestamp" to entry.timestamp,
+                        "starredAt" to entry.starredAt
+                    )
+                    if (entry.fileName.isNotBlank()) payload["fileName"] = entry.fileName.take(255)
+                    entry.mediaUrl?.takeIf { it.isNotBlank() }?.let { payload["mediaUrl"] = it.take(1500) }
+                    try {
+                        Tasks.await(
+                            db.collection("users").document(uid)
+                                .collection("starred_messages").document(message.messageId)
+                                .set(payload)
+                        )
+                    } catch (e: Exception) {
+                        FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, path)
+                    }
+                }
+            } else {
+                localDb.starredMessageDao().deleteStarredMessageById(message.messageId)
+                val db = firestore
+                if (isCloudSyncEnabled && db != null) {
+                    val path = "users/$uid/starred_messages/${message.messageId}"
+                    try {
+                        Tasks.await(
+                            db.collection("users").document(uid)
+                                .collection("starred_messages").document(message.messageId)
+                                .delete()
+                        )
+                    } catch (e: Exception) {
+                        FirestoreErrorHandler.handleFirestoreError(e, OperationType.DELETE, path)
+                    }
+                }
+            }
+            newStarred
+        }
+    }
+
+    override suspend fun searchMessagesInChat(chatId: String, query: String): List<Message> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        return withContext(Dispatchers.IO) {
+            localDb.messageDao().searchMessagesInChat(chatId, trimmed)
+        }
+    }
+
+    override suspend fun createCommunity(
+        name: String,
+        description: String,
+        memberIds: List<String>,
+        linkedGroupIds: List<String>
+    ): String {
+        val uid = currentUserId ?: return ""
+        val cleanName = name.trim().take(100)
+        if (cleanName.isEmpty()) return ""
+        val communityId = "comm_${UUID.randomUUID()}"
+        val announcementChatId = "group_ann_${UUID.randomUUID()}"
+        val now = System.currentTimeMillis()
+        val allMembers = (memberIds + uid).filter { it.isNotBlank() }.distinct().take(100)
+        val linkedIds = linkedGroupIds.filter { it.isNotBlank() }.distinct().take(50)
+        val photoUrl = "https://api.dicebear.com/7.x/shapes/png?seed=${cleanName.replace(" ", "")}"
+
+        withContext(Dispatchers.IO) {
+            val announcementChat = Chat(
+                chatId = announcementChatId,
+                contactId = "group",
+                contactName = "$cleanName • Announcements",
+                contactPhotoUrl = photoUrl,
+                lastMessage = "Welcome to $cleanName announcements!",
+                lastMessageTime = now,
+                unreadCount = 0,
+                isGroup = true,
+                groupMembersJson = allMembers.joinToString(","),
+                communityId = communityId,
+                isAnnouncementChannel = true
+            )
+            localDb.chatDao().insertChat(announcementChat)
+
+            val welcomeMsgId = UUID.randomUUID().toString()
+            val welcomeMsg = Message(
+                messageId = welcomeMsgId,
+                chatId = announcementChatId,
+                senderId = "system",
+                senderName = "System",
+                text = "Welcome to $cleanName announcements!",
+                timestamp = now,
+                status = MessageStatus.SENT
+            )
+            localDb.messageDao().insertMessage(welcomeMsg)
+
+            for (groupId in linkedIds) {
+                localDb.chatDao().getChatById(groupId)?.let { grp ->
+                    localDb.chatDao().insertChat(grp.copy(communityId = communityId))
+                }
+            }
+
+            val community = Community(
+                communityId = communityId,
+                name = cleanName,
+                description = description.trim().take(500),
+                photoUrl = photoUrl,
+                creatorId = uid,
+                adminUidsJson = uid,
+                memberUidsJson = allMembers.joinToString(","),
+                announcementChatId = announcementChatId,
+                linkedChatIdsJson = linkedIds.joinToString(","),
+                createdAt = now
+            )
+            localDb.communityDao().insertCommunity(community)
+
+            val db = firestore
+            if (isCloudSyncEnabled && db != null) {
+                try {
+                    val batch = db.batch()
+                    val annRef = db.collection("chats").document(announcementChatId)
+                    batch.set(
+                        annRef,
+                        mapOf(
+                            "chatId" to announcementChatId,
+                            "members" to allMembers,
+                            "contactId" to "group",
+                            "contactName" to announcementChat.contactName.take(120),
+                            "contactPhotoUrl" to photoUrl,
+                            "lastMessage" to welcomeMsg.text,
+                            "lastMessageTime" to now,
+                            "isGroup" to true,
+                            "groupMembersJson" to allMembers.joinToString(","),
+                            "communityId" to communityId,
+                            "isAnnouncementChannel" to true
+                        )
+                    )
+                    batch.set(annRef.collection("messages").document(welcomeMsgId), messageToMap(welcomeMsg, allMembers))
+                    for (groupId in linkedIds) {
+                        batch.update(db.collection("chats").document(groupId), "communityId", communityId)
+                    }
+                    batch.set(
+                        db.collection("communities").document(communityId),
+                        mapOf(
+                            "communityId" to communityId,
+                            "name" to cleanName,
+                            "description" to description.trim().take(500),
+                            "photoUrl" to photoUrl,
+                            "creatorId" to uid,
+                            "adminUids" to listOf(uid),
+                            "memberUids" to allMembers,
+                            "announcementChatId" to announcementChatId,
+                            "linkedChatIds" to linkedIds,
+                            "createdAt" to now
+                        )
+                    )
+                    Tasks.await(batch.commit())
+                } catch (e: Exception) {
+                    FirestoreErrorHandler.handleFirestoreError(e, OperationType.CREATE, "communities/$communityId")
+                }
+            }
+        }
+        return communityId
+    }
+
+    override suspend fun addGroupToCommunity(communityId: String, groupName: String, memberIds: List<String>): String {
+        val uid = currentUserId ?: return ""
+        val cleanGroupName = groupName.trim().take(100)
+        if (cleanGroupName.isEmpty()) return ""
+        val community = withContext(Dispatchers.IO) { localDb.communityDao().getCommunityById(communityId) } ?: return ""
+
+        val existingCommMembers = community.memberUidsJson.split(",").filter { it.isNotBlank() }
+        val allGroupMembers = (memberIds + uid).filter { it.isNotBlank() }.distinct().take(100)
+        val mergedCommMembers = (existingCommMembers + allGroupMembers).distinct().take(100)
+
+        val chatId = "group_${UUID.randomUUID()}"
+        val now = System.currentTimeMillis()
+        val photoUrl = "https://api.dicebear.com/7.x/identicon/png?seed=${cleanGroupName.replace(" ", "")}"
+
+        withContext(Dispatchers.IO) {
+            val newGroup = Chat(
+                chatId = chatId,
+                contactId = "group",
+                contactName = cleanGroupName,
+                contactPhotoUrl = photoUrl,
+                lastMessage = "Added to ${community.name}",
+                lastMessageTime = now,
+                unreadCount = 0,
+                isGroup = true,
+                groupMembersJson = allGroupMembers.joinToString(","),
+                communityId = communityId,
+                isAnnouncementChannel = false
+            )
+            localDb.chatDao().insertChat(newGroup)
+
+            val sysMsgId = UUID.randomUUID().toString()
+            val sysMsg = Message(
+                messageId = sysMsgId,
+                chatId = chatId,
+                senderId = "system",
+                senderName = "System",
+                text = "Group \"$cleanGroupName\" added to community \"${community.name}\"",
+                timestamp = now,
+                status = MessageStatus.SENT
+            )
+            localDb.messageDao().insertMessage(sysMsg)
+
+            val updatedLinkedIds = (community.linkedChatIdsJson.split(",").filter { it.isNotBlank() } + chatId).distinct().take(50)
+            localDb.communityDao().insertCommunity(
+                community.copy(
+                    memberUidsJson = mergedCommMembers.joinToString(","),
+                    linkedChatIdsJson = updatedLinkedIds.joinToString(",")
+                )
+            )
+
+            val db = firestore
+            if (isCloudSyncEnabled && db != null) {
+                try {
+                    val batch = db.batch()
+                    val chatRef = db.collection("chats").document(chatId)
+                    batch.set(
+                        chatRef,
+                        mapOf(
+                            "chatId" to chatId,
+                            "members" to allGroupMembers,
+                            "contactId" to "group",
+                            "contactName" to cleanGroupName,
+                            "contactPhotoUrl" to photoUrl,
+                            "lastMessage" to newGroup.lastMessage,
+                            "lastMessageTime" to now,
+                            "isGroup" to true,
+                            "groupMembersJson" to allGroupMembers.joinToString(","),
+                            "communityId" to communityId,
+                            "isAnnouncementChannel" to false
+                        )
+                    )
+                    batch.set(chatRef.collection("messages").document(sysMsgId), messageToMap(sysMsg, allGroupMembers))
+                    batch.update(
+                        db.collection("communities").document(communityId),
+                        mapOf(
+                            "linkedChatIds" to updatedLinkedIds,
+                            "memberUids" to mergedCommMembers
+                        )
+                    )
+                    Tasks.await(batch.commit())
+                } catch (e: Exception) {
+                    FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "communities/$communityId")
+                }
+            }
+        }
+        return chatId
+    }
+
+    override suspend fun leaveCommunity(communityId: String) {
+        val uid = currentUserId ?: return
+        withContext(Dispatchers.IO) {
+            val community = localDb.communityDao().getCommunityById(communityId) ?: return@withContext
+            localDb.communityDao().deleteCommunityById(communityId)
+            val db = firestore
+            if (isCloudSyncEnabled && db != null) {
+                val path = "communities/$communityId"
+                try {
+                    if (community.creatorId == uid) {
+                        Tasks.await(db.collection("communities").document(communityId).delete())
+                    } else {
+                        Tasks.await(
+                            db.collection("communities").document(communityId)
+                                .update("memberUids", FieldValue.arrayRemove(uid))
+                        )
+                    }
+                } catch (e: Exception) {
+                    FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, path)
+                }
             }
         }
     }
@@ -1310,31 +1789,42 @@ class UnifiedChatRepository(
         val uid = currentUserId ?: return
         withContext(Dispatchers.IO) {
             val chat = localDb.chatDao().getChatById(chatId)
-            if (chat != null && chat.unreadCount > 0) {
-                localDb.chatDao().insertChat(chat.copy(unreadCount = 0))
+            val hadLocalUnread = chat != null && chat.unreadCount > 0
+            if (hadLocalUnread) {
+                localDb.chatDao().insertChat(chat!!.copy(unreadCount = 0))
             }
 
             val messages = localDb.messageDao().getRawMessagesForChat(chatId)
             val unreadMessages = messages.filter {
                 it.senderId != uid && it.senderId != "system" && it.status != MessageStatus.READ
             }
-            if (unreadMessages.isEmpty()) return@withContext
-
-            localDb.messageDao().insertMessages(unreadMessages.map { it.copy(status = MessageStatus.READ) })
+            if (unreadMessages.isNotEmpty()) {
+                localDb.messageDao().insertMessages(unreadMessages.map { it.copy(status = MessageStatus.READ) })
+            }
 
             val db = firestore
-            if (isCloudSyncEnabled && db != null) {
-                val path = "chats/$chatId/messages"
-                unreadMessages.chunked(WRITE_BATCH_LIMIT).forEach { chunk ->
+            if (isCloudSyncEnabled && db != null && chatId.isNotEmpty()) {
+                val chatRef = db.collection("chats").document(chatId)
+                if (hadLocalUnread || unreadMessages.isNotEmpty()) {
                     try {
-                        val batch = db.batch()
-                        val msgColl = db.collection("chats").document(chatId).collection("messages")
-                        for (msg in chunk) {
-                            batch.update(msgColl.document(msg.messageId), "status", MessageStatus.READ.name)
-                        }
-                        Tasks.await(batch.commit())
+                        Tasks.await(chatRef.update("unreadCounts.$uid", 0L))
                     } catch (e: Exception) {
-                        FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, path)
+                        FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "chats/$chatId")
+                    }
+                }
+                if (unreadMessages.isNotEmpty()) {
+                    val path = "chats/$chatId/messages"
+                    unreadMessages.chunked(WRITE_BATCH_LIMIT).forEach { chunk ->
+                        try {
+                            val batch = db.batch()
+                            val msgColl = chatRef.collection("messages")
+                            for (msg in chunk) {
+                                batch.update(msgColl.document(msg.messageId), "status", MessageStatus.READ.name)
+                            }
+                            Tasks.await(batch.commit())
+                        } catch (e: Exception) {
+                            FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, path)
+                        }
                     }
                 }
             }
@@ -1810,6 +2300,12 @@ class UnifiedChatRepository(
         activeCallListenerRegistration = null
         updateListener?.remove()
         updateListener = null
+        starredListener?.remove()
+        starredListener = null
+        communitiesListener?.remove()
+        communitiesListener = null
+        userSettingsListener?.remove()
+        userSettingsListener = null
         detachActiveChatListeners()
         lastVisibleChatDoc = null
         currentChatsLimit = CHATS_PAGE_SIZE
@@ -1906,6 +2402,44 @@ class UnifiedChatRepository(
                 }
             }
 
+        // 1b. Listen to current user's private settings (/user_settings/{uid})
+        userSettingsListener = db.collection("user_settings").document(uid)
+            .addSnapshotListener { doc, e ->
+                if (e != null) {
+                    FirestoreErrorHandler.handleFirestoreError(e, OperationType.GET, "user_settings/$uid")
+                    return@addSnapshotListener
+                }
+                if (doc != null && doc.exists()) {
+                    doc.getString("chatTheme")?.takeIf { it.isNotBlank() }?.let { theme ->
+                        _chatTheme.value = theme
+                        themePrefs.edit().putString("user_chat_theme", theme).apply()
+                    }
+                    doc.getString("bubbleAccent")?.takeIf { it.isNotBlank() }?.let { accent ->
+                        _bubbleAccent.value = accent
+                        themePrefs.edit().putString("user_bubble_accent", accent).apply()
+                    }
+                    doc.getString("customWallpaperUrl")?.let { wallpaper ->
+                        _customWallpaperUri.value = wallpaper
+                        themePrefs.edit().putString("user_custom_wallpaper", wallpaper).apply()
+                    }
+                    val blocked = (doc.get("blockedUserIds") as? List<*>)?.mapNotNull { it?.toString() }?.toSet()
+                    if (blocked != null) {
+                        _blockedUserIds.value = blocked
+                        themePrefs.edit().putStringSet("blocked_user_ids", blocked).apply()
+                    }
+                    val muted = (doc.get("mutedChatIds") as? List<*>)?.mapNotNull { it?.toString() }?.toSet()
+                    if (muted != null) {
+                        _mutedChatIds.value = muted
+                        themePrefs.edit().putStringSet("muted_chat_ids", muted).apply()
+                    }
+                    val pinned = (doc.get("pinnedChatIds") as? List<*>)?.mapNotNull { it?.toString() }?.toSet()
+                    if (pinned != null) {
+                        _pinnedChatIds.value = pinned
+                        themePrefs.edit().putStringSet("pinned_chat_ids", pinned).apply()
+                    }
+                }
+            }
+
         // 2. Paginated listener for chats belonging to current user (ordered by lastMessageTime DESC)
         attachChatsListener(uid)
 
@@ -1992,6 +2526,82 @@ class UnifiedChatRepository(
                 )
             }
         }
+
+        // 6. Owner-only Starred Messages listener
+        starredListener?.remove()
+        starredListener = db.collection("users").document(uid).collection("starred_messages")
+            .orderBy("starredAt", Query.Direction.DESCENDING)
+            .limit(200)
+            .addSnapshotListener { snapshot, e ->
+                if (e != null) {
+                    FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, "users/$uid/starred_messages")
+                    return@addSnapshotListener
+                }
+                if (snapshot != null) {
+                    repositoryScope.launch {
+                        val entries = snapshot.documents.mapNotNull { doc ->
+                            val msgId = doc.getString("messageId") ?: doc.id
+                            val cId = doc.getString("chatId") ?: return@mapNotNull null
+                            StarredMessageEntry(
+                                messageId = msgId,
+                                chatId = cId,
+                                chatName = doc.getString("chatName") ?: "Chat",
+                                senderId = doc.getString("senderId") ?: "",
+                                senderName = doc.getString("senderName") ?: "User",
+                                text = doc.getString("text") ?: "",
+                                mediaUrl = doc.getString("mediaUrl"),
+                                mediaType = doc.getString("mediaType") ?: "text",
+                                fileName = doc.getString("fileName") ?: "",
+                                timestamp = doc.getLong("timestamp") ?: 0L,
+                                starredAt = doc.getLong("starredAt") ?: System.currentTimeMillis()
+                            )
+                        }
+                        localDb.starredMessageDao().clearAll()
+                        if (entries.isNotEmpty()) {
+                            localDb.starredMessageDao().insertStarredMessages(entries)
+                        }
+                    }
+                }
+            }
+
+        // 7. Member-scoped Communities listener
+        communitiesListener?.remove()
+        communitiesListener = db.collection("communities")
+            .whereArrayContains("memberUids", uid)
+            .orderBy("createdAt", Query.Direction.DESCENDING)
+            .limit(50)
+            .addSnapshotListener { snapshot, e ->
+                if (e != null) {
+                    FirestoreErrorHandler.handleFirestoreError(e, OperationType.LIST, "communities")
+                    return@addSnapshotListener
+                }
+                if (snapshot != null) {
+                    repositoryScope.launch {
+                        val list = snapshot.documents.mapNotNull { doc ->
+                            val commId = doc.getString("communityId") ?: doc.id
+                            val commName = doc.getString("name") ?: return@mapNotNull null
+                            val admins = (doc.get("adminUids") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+                            val members = (doc.get("memberUids") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+                            val linked = (doc.get("linkedChatIds") as? List<*>)?.mapNotNull { it?.toString() } ?: emptyList()
+                            Community(
+                                communityId = commId,
+                                name = commName,
+                                description = doc.getString("description") ?: "",
+                                photoUrl = doc.getString("photoUrl") ?: "",
+                                creatorId = doc.getString("creatorId") ?: "",
+                                adminUidsJson = admins.joinToString(","),
+                                memberUidsJson = members.joinToString(","),
+                                announcementChatId = doc.getString("announcementChatId") ?: "",
+                                linkedChatIdsJson = linked.joinToString(","),
+                                createdAt = doc.getLong("createdAt") ?: System.currentTimeMillis()
+                            )
+                        }
+                        if (list.isNotEmpty()) {
+                            localDb.communityDao().insertCommunities(list)
+                        }
+                    }
+                }
+            }
     }
 
     private fun attachChatsListener(uid: String) {
@@ -2078,6 +2688,14 @@ class UnifiedChatRepository(
                             } else null
 
                             val disappearingDurationHours = doc.getLong("disappearingDurationHours") ?: 0L
+                            val unreadMap = doc.get("unreadCounts") as? Map<*, *>
+                            val remoteUnreadCount = ((unreadMap?.get(uid) as? Number)?.toInt() ?: 0).coerceAtLeast(0)
+                            val myUnreadCount = if (activeMessageListeners.containsKey(chatId)) 0 else remoteUnreadCount
+                            val communityId = doc.getString("communityId") ?: ""
+                            val isAnnouncementChannel = doc.getBoolean("isAnnouncementChannel") ?: false
+                            val pinnedMessageId = doc.getString("pinnedMessageId") ?: ""
+                            val pinnedMessageText = doc.getString("pinnedMessageText") ?: ""
+                            val pinnedMessageSender = doc.getString("pinnedMessageSender") ?: ""
                             val chat = Chat(
                                 chatId = chatId,
                                 contactId = contactId,
@@ -2085,11 +2703,16 @@ class UnifiedChatRepository(
                                 contactPhotoUrl = if (isGroup) (doc.getString("contactPhotoUrl") ?: "") else (contactUser?.photoUrl ?: doc.getString("contactPhotoUrl") ?: ""),
                                 lastMessage = lastMessage,
                                 lastMessageTime = lastMessageTime,
-                                unreadCount = 0,
+                                unreadCount = myUnreadCount,
                                 isGroup = isGroup,
                                 groupMembersJson = groupMembersJson,
                                 typingUsers = typingUsers,
-                                disappearingDurationHours = disappearingDurationHours
+                                disappearingDurationHours = disappearingDurationHours,
+                                communityId = communityId,
+                                isAnnouncementChannel = isAnnouncementChannel,
+                                pinnedMessageId = pinnedMessageId,
+                                pinnedMessageText = pinnedMessageText,
+                                pinnedMessageSender = pinnedMessageSender
                             )
                             localDb.chatDao().insertChat(chat)
                         }
@@ -2380,18 +3003,270 @@ class UnifiedChatRepository(
         _appUpdateState.update { it.copy(showDismissedBanner = true) }
     }
 
-    override suspend fun setChatTheme(themeId: String) {
-        _chatTheme.value = themeId
-        themePrefs.edit().putString("user_chat_theme", themeId).apply()
+    private suspend fun syncUserSettingsFields(fields: Map<String, Any>) {
         val uid = currentUserId ?: return
         val currentFbUser = firebaseAuth?.currentUser
         val db = firestore
         if (isFirebaseSyncMode && db != null && currentFbUser != null && currentFbUser.uid == uid) {
             withContext(Dispatchers.IO) {
                 try {
-                    Tasks.await(db.collection("users").document(uid).update("chatTheme", themeId.take(64)))
+                    Tasks.await(
+                        db.collection("user_settings").document(uid)
+                            .set(fields, SetOptions.merge())
+                    )
+                } catch (e: Exception) {
+                    FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "user_settings/$uid")
+                }
+            }
+        }
+    }
+
+    override suspend fun setChatTheme(themeId: String) {
+        val safeTheme = themeId.take(64)
+        _chatTheme.value = safeTheme
+        themePrefs.edit().putString("user_chat_theme", safeTheme).apply()
+        syncUserSettingsFields(mapOf("chatTheme" to safeTheme))
+        val uid = currentUserId ?: return
+        val currentFbUser = firebaseAuth?.currentUser
+        val db = firestore
+        if (isFirebaseSyncMode && db != null && currentFbUser != null && currentFbUser.uid == uid) {
+            withContext(Dispatchers.IO) {
+                try {
+                    Tasks.await(db.collection("users").document(uid).update("chatTheme", safeTheme))
                 } catch (e: Exception) {
                     FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, "users/$uid")
+                }
+            }
+        }
+    }
+
+    override suspend fun setBubbleAccent(accentId: String) {
+        val safeAccent = accentId.take(64)
+        _bubbleAccent.value = safeAccent
+        themePrefs.edit().putString("user_bubble_accent", safeAccent).apply()
+        syncUserSettingsFields(mapOf("bubbleAccent" to safeAccent))
+    }
+
+    override suspend fun setCustomWallpaperUri(uri: String) {
+        val safeUri = uri.take(1000)
+        _customWallpaperUri.value = safeUri
+        themePrefs.edit().putString("user_custom_wallpaper", safeUri).apply()
+        syncUserSettingsFields(mapOf("customWallpaperUrl" to safeUri))
+    }
+
+    override suspend fun toggleBlockUser(userId: String): Boolean {
+        if (userId.isBlank()) return false
+        val updated = _blockedUserIds.value.toMutableSet()
+        val isNowBlocked = if (updated.contains(userId)) {
+            updated.remove(userId)
+            false
+        } else {
+            updated.add(userId)
+            true
+        }
+        val finalSet = updated.toSet()
+        _blockedUserIds.value = finalSet
+        themePrefs.edit().putStringSet("blocked_user_ids", finalSet).apply()
+        syncUserSettingsFields(mapOf("blockedUserIds" to finalSet.toList().take(500)))
+        return isNowBlocked
+    }
+
+    override suspend fun toggleMuteChat(chatId: String): Boolean {
+        if (chatId.isBlank()) return false
+        val updated = _mutedChatIds.value.toMutableSet()
+        val isNowMuted = if (updated.contains(chatId)) {
+            updated.remove(chatId)
+            false
+        } else {
+            updated.add(chatId)
+            true
+        }
+        val finalSet = updated.toSet()
+        _mutedChatIds.value = finalSet
+        themePrefs.edit().putStringSet("muted_chat_ids", finalSet).apply()
+        syncUserSettingsFields(mapOf("mutedChatIds" to finalSet.toList().take(500)))
+        return isNowMuted
+    }
+
+    override suspend fun togglePinChat(chatId: String): Boolean {
+        if (chatId.isBlank()) return false
+        val updated = _pinnedChatIds.value.toMutableSet()
+        val isNowPinned = if (updated.contains(chatId)) {
+            updated.remove(chatId)
+            false
+        } else {
+            updated.add(chatId)
+            true
+        }
+        val finalSet = updated.toSet()
+        _pinnedChatIds.value = finalSet
+        themePrefs.edit().putStringSet("pinned_chat_ids", finalSet).apply()
+        syncUserSettingsFields(mapOf("pinnedChatIds" to finalSet.toList().take(100)))
+        return isNowPinned
+    }
+
+    override suspend fun pinMessageInChat(chatId: String, message: Message?) {
+        if (chatId.isBlank()) return
+        withContext(Dispatchers.IO) {
+            val pinnedId = message?.messageId?.take(128) ?: ""
+            val rawPreview = when {
+                message == null -> ""
+                message.mediaType == "poll" -> "📊 ${message.pollQuestion.ifBlank { message.text }}"
+                message.text.isNotBlank() -> message.text
+                message.mediaType == "image" -> "📸 Photo"
+                message.mediaType == "video" -> "🎬 Video"
+                message.mediaType == "audio" -> "🎤 Voice Message"
+                message.mediaType == "file" -> "📎 ${message.fileName.ifBlank { "Document" }}"
+                else -> "Pinned message"
+            }
+            val pinnedText = rawPreview.take(1000)
+            val pinnedSender = (message?.senderName ?: "").ifBlank { if (message != null) "Message" else "" }.take(120)
+
+            localDb.chatDao().updatePinnedMessage(chatId, pinnedId, pinnedText, pinnedSender)
+
+            val db = firestore
+            if (isCloudSyncEnabled && db != null) {
+                val path = "chats/$chatId"
+                try {
+                    Tasks.await(
+                        db.collection("chats").document(chatId).update(
+                            mapOf(
+                                "pinnedMessageId" to pinnedId,
+                                "pinnedMessageText" to pinnedText,
+                                "pinnedMessageSender" to pinnedSender
+                            )
+                        )
+                    )
+                } catch (e: Exception) {
+                    FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, path)
+                }
+            }
+        }
+    }
+
+    override suspend fun sendPollMessage(chatId: String, question: String, options: List<String>, allowMultiple: Boolean) {
+        val cleanQuestion = question.trim().take(300)
+        val cleanOptions = options.map { it.trim().take(120) }.filter { it.isNotEmpty() }.take(10)
+        if (chatId.isBlank() || cleanQuestion.isEmpty() || cleanOptions.size < 2) return
+
+        val uid = currentUserId ?: ensureDefaultUserLoggedIn() ?: "user_me"
+        val senderProfile = localDb.userDao().getUserById(uid)
+        val senderName = senderProfile?.name ?: "Me"
+        val optionsJson = org.json.JSONArray(cleanOptions).toString().take(2000)
+        val summaryText = "📊 Poll: $cleanQuestion"
+
+        withContext(Dispatchers.IO) {
+            val now = System.currentTimeMillis()
+            val messageId = UUID.randomUUID().toString()
+            val existingChat = localDb.chatDao().getChatById(chatId)
+            val disappearingHours = existingChat?.disappearingDurationHours ?: 0L
+            val expiresAt = if (disappearingHours > 0L) now + (disappearingHours * 3600 * 1000L) else 0L
+
+            val pollMessage = Message(
+                messageId = messageId,
+                chatId = chatId,
+                senderId = uid,
+                senderName = senderName,
+                text = summaryText,
+                timestamp = now,
+                status = MessageStatus.SENT,
+                expiresAt = expiresAt,
+                mediaType = "poll",
+                pollQuestion = cleanQuestion,
+                pollOptionsJson = optionsJson,
+                pollAllowMultiple = allowMultiple,
+                pollVotes = emptyMap()
+            )
+            localDb.messageDao().insertMessage(pollMessage)
+
+            if (existingChat != null) {
+                localDb.chatDao().insertChat(
+                    existingChat.copy(
+                        lastMessage = summaryText,
+                        lastMessageTime = now
+                    )
+                )
+            }
+
+            val db = firestore
+            if (isCloudSyncEnabled && db != null) {
+                val members = resolveChatMembers(chatId, uid)
+                val chatRef = db.collection("chats").document(chatId)
+                val msgRef = chatRef.collection("messages").document(messageId)
+                try {
+                    val batch = db.batch()
+                    val unreadIncrements = mutableMapOf<String, Any>()
+                    members.filter { it != uid && it.isNotBlank() }.forEach { otherUid ->
+                        unreadIncrements[otherUid] = FieldValue.increment(1L)
+                    }
+                    val chatUpdate = mutableMapOf<String, Any>(
+                        "chatId" to chatId,
+                        "members" to members,
+                        "lastMessage" to summaryText.take(2000),
+                        "lastMessageTime" to now
+                    )
+                    if (unreadIncrements.isNotEmpty()) {
+                        chatUpdate["unreadCounts"] = unreadIncrements
+                    }
+                    batch.set(chatRef, chatUpdate, SetOptions.merge())
+                    batch.set(msgRef, messageToMap(pollMessage, members))
+                    Tasks.await(batch.commit())
+                } catch (e: Exception) {
+                    FirestoreErrorHandler.handleFirestoreError(e, OperationType.WRITE, "chats/$chatId/messages/$messageId")
+                }
+            }
+        }
+    }
+
+    override suspend fun voteInPoll(chatId: String, messageId: String, optionIndex: Int) {
+        val uid = currentUserId ?: return
+        if (chatId.isBlank() || messageId.isBlank() || optionIndex < 0) return
+
+        withContext(Dispatchers.IO) {
+            val message = localDb.messageDao().getMessageById(messageId) ?: return@withContext
+            if (message.mediaType != "poll") return@withContext
+
+            val selections = (message.pollVotes[uid] ?: "")
+                .split(",")
+                .mapNotNull { it.trim().toIntOrNull() }
+                .toMutableSet()
+
+            if (message.pollAllowMultiple) {
+                if (selections.contains(optionIndex)) {
+                    selections.remove(optionIndex)
+                } else {
+                    selections.add(optionIndex)
+                }
+            } else {
+                if (selections.contains(optionIndex) && selections.size == 1) {
+                    selections.remove(optionIndex)
+                } else {
+                    selections.clear()
+                    selections.add(optionIndex)
+                }
+            }
+
+            val encodedSelection = selections.sorted().joinToString(",")
+            val updatedVotes = message.pollVotes.toMutableMap()
+            if (encodedSelection.isEmpty()) {
+                updatedVotes.remove(uid)
+            } else {
+                updatedVotes[uid] = encodedSelection
+            }
+            localDb.messageDao().insertMessage(message.copy(pollVotes = updatedVotes))
+
+            val db = firestore
+            if (isCloudSyncEnabled && db != null) {
+                val path = "chats/$chatId/messages/$messageId"
+                try {
+                    val valueUpdate: Any = if (encodedSelection.isEmpty()) FieldValue.delete() else encodedSelection
+                    Tasks.await(
+                        db.collection("chats").document(chatId)
+                            .collection("messages").document(messageId)
+                            .update("pollVotes.$uid", valueUpdate)
+                    )
+                } catch (e: Exception) {
+                    FirestoreErrorHandler.handleFirestoreError(e, OperationType.UPDATE, path)
                 }
             }
         }

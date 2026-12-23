@@ -46,7 +46,12 @@ data class Chat(
     val isGroup: Boolean = false,
     val groupMembersJson: String = "", // Comma-separated list of User UIDs in the group
     val typingUsers: String = "", // Comma-separated list of User UIDs currently typing
-    val disappearingDurationHours: Long = 0L // 0L = Disabled, 1L = 1 hour, 24L = 24 hours, 168L = 7 days, 2160L = 90 days
+    val disappearingDurationHours: Long = 0L, // 0L = Disabled, 1L = 1 hour, 24L = 24 hours, 168L = 7 days, 2160L = 90 days
+    val communityId: String = "",
+    val isAnnouncementChannel: Boolean = false,
+    val pinnedMessageId: String = "",
+    val pinnedMessageText: String = "",
+    val pinnedMessageSender: String = ""
 )
 
 @Entity(
@@ -67,7 +72,57 @@ data class Message(
     val status: MessageStatus = MessageStatus.SENT,
     val mediaUrl: String? = null,
     val expiresAt: Long = 0L, // 0L = No expiration. Otherwise, timestamp in millis when message expires.
-    val reactions: Map<String, String> = emptyMap() // Map of userId -> emoji symbol (e.g. "uid123" -> "❤️")
+    val reactions: Map<String, String> = emptyMap(), // Map of userId -> emoji symbol (e.g. "uid123" -> "❤️")
+    val isEdited: Boolean = false,
+    val editedAt: Long = 0L,
+    val forwardedFrom: String = "",
+    val mediaType: String = "text", // "text", "image", "video", "file", "audio", "poll"
+    val fileName: String = "",
+    val isStarred: Boolean = false,
+    val pollQuestion: String = "",
+    val pollOptionsJson: String = "", // JSON array string of option labels
+    val pollAllowMultiple: Boolean = false,
+    val pollVotes: Map<String, String> = emptyMap() // Map of voterUid -> comma-separated option indexes
+)
+
+@Entity(
+    tableName = "starred_messages",
+    indices = [
+        Index(value = ["starredAt"]),
+        Index(value = ["chatId"])
+    ]
+)
+data class StarredMessageEntry(
+    @PrimaryKey val messageId: String = "",
+    val chatId: String = "",
+    val chatName: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val text: String = "",
+    val mediaUrl: String? = null,
+    val mediaType: String = "text",
+    val fileName: String = "",
+    val timestamp: Long = 0L,
+    val starredAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "communities",
+    indices = [
+        Index(value = ["createdAt"])
+    ]
+)
+data class Community(
+    @PrimaryKey val communityId: String = "",
+    val name: String = "",
+    val description: String = "",
+    val photoUrl: String = "",
+    val creatorId: String = "",
+    val adminUidsJson: String = "",
+    val memberUidsJson: String = "",
+    val announcementChatId: String = "",
+    val linkedChatIdsJson: String = "",
+    val createdAt: Long = System.currentTimeMillis()
 )
 
 enum class MessageStatus {

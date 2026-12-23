@@ -12,10 +12,17 @@ interface ChatRepository {
     val chatsFlow: Flow<List<Chat>>
     val statusesFlow: Flow<List<Status>>
     val callLogsFlow: Flow<List<CallLog>>
+    val starredMessagesFlow: Flow<List<StarredMessageEntry>>
+    val communitiesFlow: Flow<List<Community>>
     val activeCallSignalFlow: StateFlow<CallSignal?>
     val incomingCallSignalFlow: StateFlow<CallSignal?>
     val appUpdateStateFlow: StateFlow<AppUpdateState>
     val chatThemeFlow: StateFlow<String>
+    val bubbleAccentFlow: StateFlow<String>
+    val customWallpaperUriFlow: StateFlow<String>
+    val blockedUserIdsFlow: StateFlow<Set<String>>
+    val mutedChatIdsFlow: StateFlow<Set<String>>
+    val pinnedChatIdsFlow: StateFlow<Set<String>>
     val hasMoreChatsFlow: StateFlow<Boolean>
     val isLoadingOlderMessagesFlow: StateFlow<Boolean>
 
@@ -37,7 +44,26 @@ interface ChatRepository {
     suspend fun startChatWithUser(contact: User): String
     suspend fun createGroupChat(groupName: String, groupPhotoUrl: String, memberIds: List<String>): String
     suspend fun addMembersToGroup(chatId: String, memberIds: List<String>)
-    suspend fun sendMessage(chatId: String, text: String, mediaUrl: String? = null)
+    suspend fun sendMessage(
+        chatId: String,
+        text: String,
+        mediaUrl: String? = null,
+        mediaType: String = "text",
+        fileName: String = "",
+        forwardedFrom: String = ""
+    )
+    suspend fun editMessage(chatId: String, messageId: String, newText: String)
+    suspend fun forwardMessage(message: Message, targetChatIds: List<String>)
+    suspend fun toggleStarMessage(chatId: String, message: Message): Boolean
+    suspend fun searchMessagesInChat(chatId: String, query: String): List<Message>
+    suspend fun createCommunity(
+        name: String,
+        description: String,
+        memberIds: List<String>,
+        linkedGroupIds: List<String> = emptyList()
+    ): String
+    suspend fun addGroupToCommunity(communityId: String, groupName: String, memberIds: List<String>): String
+    suspend fun leaveCommunity(communityId: String)
     suspend fun addReactionToMessage(chatId: String, messageId: String, emoji: String)
     suspend fun deleteMessage(chatId: String, messageId: String)
     suspend fun markChatMessagesAsRead(chatId: String)
@@ -59,6 +85,14 @@ interface ChatRepository {
     suspend fun setUpdateDialogVisible(visible: Boolean)
     suspend fun dismissUpdateBanner()
     suspend fun setChatTheme(themeId: String)
+    suspend fun setBubbleAccent(accentId: String)
+    suspend fun setCustomWallpaperUri(uri: String)
+    suspend fun toggleBlockUser(userId: String): Boolean
+    suspend fun toggleMuteChat(chatId: String): Boolean
+    suspend fun togglePinChat(chatId: String): Boolean
+    suspend fun pinMessageInChat(chatId: String, message: Message?)
+    suspend fun sendPollMessage(chatId: String, question: String, options: List<String>, allowMultiple: Boolean)
+    suspend fun voteInPoll(chatId: String, messageId: String, optionIndex: Int)
     suspend fun setDisappearingMessagesTimer(chatId: String, durationHours: Long)
     suspend fun purgeExpiredMessages()
     suspend fun setIncomingCallSignalForTesting(signal: CallSignal?)

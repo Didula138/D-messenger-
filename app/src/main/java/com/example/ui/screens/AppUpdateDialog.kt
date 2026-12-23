@@ -121,19 +121,19 @@ fun AppUpdateBanner(
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF25D366)),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.height(34.dp).testTag("banner_update_now_btn")
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("banner_update_now_btn")
                     ) {
                         Text("Update Now", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
 
                     IconButton(
                         onClick = onDismissClick,
-                        modifier = Modifier.size(28.dp).padding(start = 4.dp)
+                        modifier = Modifier.padding(start = 4.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Dismiss Banner",
-                            tint = Color.White.copy(alpha = 0.8f),
+                            tint = Color.White.copy(alpha = 0.85f),
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -151,6 +151,10 @@ fun AppUpdateDialog(
     val updateState by viewModel.appUpdateState.collectAsState()
     val updateInfo = updateState.updateInfo ?: return
     val canDismiss = !updateState.isDownloading && !updateInfo.isMandatory
+    val isDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val primaryText = MaterialTheme.colorScheme.onSurface
+    val secondaryText = MaterialTheme.colorScheme.onSurfaceVariant
+    val accentGreen = if (isDark) Color(0xFF25D366) else Color(0xFF075E54)
 
     Dialog(
         onDismissRequest = {
@@ -166,7 +170,7 @@ fun AppUpdateDialog(
                 .padding(4.dp)
                 .testTag("app_update_modal_dialog"),
             shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 12.dp)
         ) {
             Column(
@@ -182,13 +186,13 @@ fun AppUpdateDialog(
                     modifier = Modifier
                         .size(64.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF008069).copy(alpha = 0.1f)),
+                        .background(Color(0xFF008069).copy(alpha = 0.14f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.SystemUpdate,
                         contentDescription = "Update Icon",
-                        tint = Color(0xFF008069),
+                        tint = accentGreen,
                         modifier = Modifier.size(36.dp)
                     )
                 }
@@ -199,7 +203,7 @@ fun AppUpdateDialog(
                         text = "Real-Time Online App Update",
                         fontSize = 20.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = Color(0xFF075E54)
+                        color = accentGreen
                     )
 
                     Spacer(modifier = Modifier.height(6.dp))
@@ -210,14 +214,14 @@ fun AppUpdateDialog(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = Color.LightGray.copy(alpha = 0.3f),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier.padding(2.dp)
                         ) {
                             Text(
                                 text = "Installed: v${updateState.currentVersion}",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color.DarkGray,
+                                color = secondaryText,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -225,20 +229,20 @@ fun AppUpdateDialog(
                         Icon(
                             imageVector = Icons.Default.ArrowForward,
                             contentDescription = null,
-                            tint = Color(0xFF008069),
+                            tint = accentGreen,
                             modifier = Modifier.size(16.dp)
                         )
 
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFF25D366).copy(alpha = 0.15f),
+                            color = Color(0xFF25D366).copy(alpha = 0.18f),
                             modifier = Modifier.padding(2.dp)
                         ) {
                             Text(
                                 text = "Latest: v${updateInfo.versionName}",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF075E54),
+                                color = accentGreen,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             )
                         }
@@ -249,8 +253,13 @@ fun AppUpdateDialog(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9)),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFA5D6A7))
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isDark) Color(0xFF133326) else Color(0xFFE8F5E9)
+                    ),
+                    border = androidx.compose.foundation.BorderStroke(
+                        1.dp,
+                        if (isDark) Color(0xFF2E7D32) else Color(0xFFA5D6A7)
+                    )
                 ) {
                     Row(
                         modifier = Modifier.padding(14.dp),
@@ -278,13 +287,13 @@ fun AppUpdateDialog(
                                 text = "🔒 100% Data & Contacts Preserved",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF1B5E20)
+                                color = if (isDark) Color(0xFFA5D6A7) else Color(0xFF1B5E20)
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = "All contacts, chat messages, media files, call logs, and app settings remain completely intact with zero data loss.",
                                 fontSize = 11.sp,
-                                color = Color(0xFF2E7D32),
+                                color = if (isDark) Color(0xFFC8E6C9) else Color(0xFF2E7D32),
                                 lineHeight = 15.sp
                             )
                         }
@@ -295,7 +304,7 @@ fun AppUpdateDialog(
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFF5F5F5))
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -310,22 +319,22 @@ fun AppUpdateDialog(
                                 text = "What's New in v${updateInfo.versionName}",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color.Black
+                                color = primaryText
                             )
                             Text(
                                 text = updateInfo.downloadSize,
                                 fontSize = 12.sp,
-                                color = Color.Gray,
+                                color = secondaryText,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
 
-                        HorizontalDivider(color = Color.LightGray.copy(alpha = 0.5f))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                         Text(
                             text = updateInfo.releaseNotes,
                             fontSize = 12.sp,
-                            color = Color.DarkGray,
+                            color = secondaryText,
                             lineHeight = 18.sp
                         )
                     }
@@ -336,7 +345,10 @@ fun AppUpdateDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(Color(0xFFF0FDF4), shape = RoundedCornerShape(16.dp))
+                            .background(
+                                if (isDark) Color(0xFF133326) else Color(0xFFF0FDF4),
+                                shape = RoundedCornerShape(16.dp)
+                            )
                             .padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -356,7 +368,7 @@ fun AppUpdateDialog(
                                 },
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF075E54)
+                                color = accentGreen
                             )
 
                             Text(
@@ -374,13 +386,13 @@ fun AppUpdateDialog(
                                 .height(8.dp)
                                 .clip(RoundedCornerShape(4.dp)),
                             color = Color(0xFF25D366),
-                            trackColor = Color(0xFFC8E6C9)
+                            trackColor = Color(0xFF25D366).copy(alpha = 0.25f)
                         )
 
                         Text(
                             text = updateState.statusMessage,
                             fontSize = 11.sp,
-                            color = Color.DarkGray,
+                            color = secondaryText,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -436,7 +448,7 @@ fun AppUpdateDialog(
                                     },
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Text("Remind Me Later", color = Color.Gray)
+                                    Text("Remind Me Later", color = secondaryText)
                                 }
                             } else {
                                 Text(

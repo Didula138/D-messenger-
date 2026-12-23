@@ -194,8 +194,7 @@ fun CallActiveScreen(
     callWaitingSignal: CallSignal? = null,
     onHangUp: () -> Unit,
     onAnswerCallWaiting: () -> Unit = {},
-    onDeclineCallWaiting: () -> Unit = {},
-    onSimulateCallWaiting: () -> Unit = {}
+    onDeclineCallWaiting: () -> Unit = {}
 ) {
     val isCaller = currentUserId.isNotEmpty() && currentUserId == callSignal.callerId
     val resolvedContactName = if (isCaller) {
@@ -222,8 +221,7 @@ fun CallActiveScreen(
         callWaitingSignal = callWaitingSignal,
         onHangUp = onHangUp,
         onAnswerCallWaiting = onAnswerCallWaiting,
-        onDeclineCallWaiting = onDeclineCallWaiting,
-        onSimulateCallWaiting = onSimulateCallWaiting
+        onDeclineCallWaiting = onDeclineCallWaiting
     )
 }
 
@@ -239,8 +237,7 @@ fun CallActiveScreen(
     callWaitingSignal: CallSignal? = null,
     onHangUp: () -> Unit,
     onAnswerCallWaiting: () -> Unit = {},
-    onDeclineCallWaiting: () -> Unit = {},
-    onSimulateCallWaiting: () -> Unit = {}
+    onDeclineCallWaiting: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var secondsElapsed by remember { mutableIntStateOf(0) }
@@ -393,23 +390,12 @@ fun CallActiveScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = contactName.ifEmpty { "User" },
-                                color = Color.White,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(Color(0xFFFFB300))
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text("4K HD", color = Color.Black, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                            }
-                        }
+                        Text(
+                            text = contactName.ifEmpty { "User" },
+                            color = Color.White,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                         Text(
                             text = displayStatusText,
                             color = Color(0xFF25D366),
@@ -418,33 +404,18 @@ fun CallActiveScreen(
                         )
                     }
 
-                    // Actions: Simulate Call Waiting & Flip Camera
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = onSimulateCallWaiting,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.45f))
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PhoneCallback,
-                                contentDescription = "Simulate Incoming Call Waiting",
-                                tint = Color(0xFF25D366)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        IconButton(
-                            onClick = { isFrontCamera = !isFrontCamera },
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.4f))
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Cameraswitch,
-                                contentDescription = "Switch Camera",
-                                tint = Color.White
-                            )
-                        }
+                    // Flip Camera button
+                    IconButton(
+                        onClick = { isFrontCamera = !isFrontCamera },
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.45f))
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Cameraswitch,
+                            contentDescription = "Switch Camera",
+                            tint = Color.White
+                        )
                     }
                 }
 
@@ -514,34 +485,12 @@ fun CallActiveScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Spacer(modifier = Modifier.size(36.dp))
-                        Text(
-                            text = if (isVideo) "Messenger Video Call" else "Messenger Voice Call",
-                            color = Color.White.copy(alpha = 0.6f),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                        IconButton(
-                            onClick = onSimulateCallWaiting,
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.15f))
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.PhoneCallback,
-                                contentDescription = "Simulate Call Waiting",
-                                tint = Color(0xFF25D366),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
+                    Text(
+                        text = if (isVideo) "Messenger Video Call" else "Messenger Voice Call",
+                        color = Color.White.copy(alpha = 0.65f),
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = contactName.ifEmpty { "User" },

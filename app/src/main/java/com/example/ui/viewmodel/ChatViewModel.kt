@@ -37,10 +37,23 @@ class ChatViewModel(
     val callLogsState: StateFlow<List<CallLog>> = repository.callLogsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val starredMessagesState: StateFlow<List<StarredMessageEntry>> = repository.starredMessagesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val communitiesState: StateFlow<List<Community>> = repository.communitiesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val activeCallSignalState: StateFlow<CallSignal?> = repository.activeCallSignalFlow
     val incomingCallSignalState: StateFlow<CallSignal?> = repository.incomingCallSignalFlow
     val appUpdateState: StateFlow<AppUpdateState> = repository.appUpdateStateFlow
     val selectedChatTheme: StateFlow<String> = repository.chatThemeFlow
+    val selectedBubbleAccent: StateFlow<String> = repository.bubbleAccentFlow
+    val customWallpaperUri: StateFlow<String> = repository.customWallpaperUriFlow
+    val blockedUserIdsState: StateFlow<Set<String>> = repository.blockedUserIdsFlow
+    val mutedChatIdsState: StateFlow<Set<String>> = repository.mutedChatIdsFlow
+    val pinnedChatIdsState: StateFlow<Set<String>> = repository.pinnedChatIdsFlow
+
+    private var typingAutoClearJob: kotlinx.coroutines.Job? = null
 
     // Active message state management
     private val _activeChatId = MutableStateFlow<String?>(null)
@@ -153,13 +166,27 @@ class ChatViewModel(
         return uri
     }
 
-    private val _isAppLockEnabled = MutableStateFlow(appLockPrefs.getBoolean("app_lock_enabled", true))
+    private val hasCustomPinStored: Boolean = appLockPrefs.getBoolean("app_lock_custom_pin_set", false)
+    private val initialPinValue: String = run {
+        val raw = appLockPrefs.getString("app_lock_pin", "") ?: ""
+        if (hasCustomPinStored || (raw.isNotEmpty() && raw != "1234")) raw else ""
+    }
+    private val initialAppLockEnabled: Boolean =
+        initialPinValue.length == 4 && appLockPrefs.getBoolean("app_lock_enabled", false)
+
+    private val _isAppLockEnabled = MutableStateFlow(initialAppLockEnabled)
     val isAppLockEnabled: StateFlow<Boolean> = _isAppLockEnabled.asStateFlow()
 
-    private val _appLockPin = MutableStateFlow(appLockPrefs.getString("app_lock_pin", "1234") ?: "1234")
+    private val _appLockPin = MutableStateFlow(initialPinValue)
     val appLockPin: StateFlow<String> = _appLockPin.asStateFlow()
 
-    private val _isBiometricEnabled = MutableStateFlow(appLockPrefs.getBoolean("app_lock_biometric_enabled", true))
+    val hasCustomPin: StateFlow<Boolean> = _appLockPin
+        .map { it.length == 4 }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), initialPinValue.length == 4)
+
+    private val _isBiometricEnabled = MutableStateFlow(
+        initialAppLockEnabled && appLockPrefs.getBoolean("app_lock_biometric_enabled", false)
+    )
     val isBiometricEnabled: StateFlow<Boolean> = _isBiometricEnabled.asStateFlow()
 
     private val _preferredBiometricMode = MutableStateFlow(appLockPrefs.getString("app_lock_biometric_mode", "auto") ?: "auto")
@@ -168,9 +195,7 @@ class ChatViewModel(
     private val _isFastUnlockEnabled = MutableStateFlow(appLockPrefs.getBoolean("app_lock_fast_unlock", true))
     val isFastUnlockEnabled: StateFlow<Boolean> = _isFastUnlockEnabled.asStateFlow()
 
-    private val _isAppLocked = MutableStateFlow(
-        appLockPrefs.getBoolean("app_lock_enabled", true)
-    )
+    private val _isAppLocked = MutableStateFlow(initialAppLockEnabled)
     val isAppLocked: StateFlow<Boolean> = _isAppLocked.asStateFlow()
 
     private var isSystemPickerActive = false
@@ -180,7 +205,7 @@ class ChatViewModel(
     }
 
     fun lockApp() {
-        if (_isAppLockEnabled.value) {
+        if (_isAppLockEnabled.value && _appLockPin.value.length == 4) {
             if (isSystemPickerActive) {
                 isSystemPickerActive = false
                 return
@@ -195,29 +220,42 @@ class ChatViewModel(
     }
 
     fun setAppLockEnabled(enabled: Boolean, pin: String = "") {
-        if (pin.isNotEmpty()) {
+        if (pin.length == 4) {
             _appLockPin.value = pin
-            appLockPrefs.edit().putString("app_lock_pin", pin).apply()
+            appLockPrefs.edit()
+                .putString("app_lock_pin", pin)
+                .putBoolean("app_lock_custom_pin_set", true)
+                .apply()
+        }
+        if (enabled && _appLockPin.value.length != 4) {
+            return
         }
         _isAppLockEnabled.value = enabled
         appLockPrefs.edit().putBoolean("app_lock_enabled", enabled).apply()
         if (!enabled) {
             _isAppLocked.value = false
+            _isBiometricEnabled.value = false
+            appLockPrefs.edit().putBoolean("app_lock_biometric_enabled", false).apply()
         }
     }
 
     fun setAppLockPin(pin: String) {
         _appLockPin.value = pin
-        appLockPrefs.edit().putString("app_lock_pin", pin).apply()
+        appLockPrefs.edit()
+            .putString("app_lock_pin", pin)
+            .putBoolean("app_lock_custom_pin_set", pin.length == 4)
+            .apply()
     }
 
     fun setBiometricEnabled(enabled: Boolean) {
+        if (enabled && _appLockPin.value.length != 4) {
+            return
+        }
         _isBiometricEnabled.value = enabled
         appLockPrefs.edit().putBoolean("app_lock_biometric_enabled", enabled).apply()
         if (enabled) {
             _isAppLockEnabled.value = true
             appLockPrefs.edit().putBoolean("app_lock_enabled", true).apply()
-            _isAppLocked.value = true
         }
     }
 
@@ -232,7 +270,8 @@ class ChatViewModel(
     }
 
     fun verifyPin(inputPin: String): Boolean {
-        val matches = inputPin == _appLockPin.value
+        val currentPin = _appLockPin.value
+        val matches = currentPin.length == 4 && inputPin == currentPin
         if (matches) {
             _isAppLocked.value = false
             restoreSelectedImageUri()
@@ -245,10 +284,21 @@ class ChatViewModel(
     val isAuthenticating: StateFlow<Boolean> = _isAuthenticating.asStateFlow()
 
     fun setActiveChat(chatId: String?) {
+        val previousChatId = _activeChatId.value
+        if (previousChatId != null && previousChatId != chatId) {
+            typingAutoClearJob?.cancel()
+            viewModelScope.launch {
+                repository.updateTypingStatus(previousChatId, false)
+            }
+        }
         _activeChatId.value = chatId
         if (chatId == null) {
             repository.detachActiveChatListeners()
         }
+    }
+
+    fun getMessagesFlowForChat(chatId: String): Flow<List<Message>> {
+        return repository.getMessagesFlow(chatId)
     }
 
     fun loadMoreChats() {
@@ -537,12 +587,90 @@ class ChatViewModel(
         }
     }
 
-    fun sendChatMessage(text: String, mediaUrl: String? = null) {
+    fun sendChatMessage(
+        text: String,
+        mediaUrl: String? = null,
+        mediaType: String = "text",
+        fileName: String = "",
+        forwardedFrom: String = ""
+    ) {
         val chatId = _activeChatId.value ?: return
         if (text.trim().isEmpty() && mediaUrl == null) return
         clearDraft(chatId)
+        typingAutoClearJob?.cancel()
         viewModelScope.launch {
-            repository.sendMessage(chatId, text, mediaUrl)
+            repository.updateTypingStatus(chatId, false)
+            repository.sendMessage(
+                chatId = chatId,
+                text = text,
+                mediaUrl = mediaUrl,
+                mediaType = mediaType,
+                fileName = fileName,
+                forwardedFrom = forwardedFrom
+            )
+        }
+    }
+
+    fun editMessage(chatId: String, messageId: String, newText: String) {
+        val trimmed = newText.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            repository.editMessage(chatId, messageId, trimmed)
+        }
+    }
+
+    fun forwardMessage(message: Message, targetChatIds: List<String>, onDone: (Int) -> Unit = {}) {
+        if (targetChatIds.isEmpty()) return
+        viewModelScope.launch {
+            repository.forwardMessage(message, targetChatIds)
+            onDone(targetChatIds.size)
+        }
+    }
+
+    fun toggleStarMessage(chatId: String, message: Message, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val isNowStarred = repository.toggleStarMessage(chatId, message)
+            onResult(isNowStarred)
+        }
+    }
+
+    suspend fun searchMessagesInChat(chatId: String, query: String): List<Message> {
+        return repository.searchMessagesInChat(chatId, query)
+    }
+
+    fun createCommunity(
+        name: String,
+        description: String,
+        memberIds: List<String>,
+        linkedGroupIds: List<String> = emptyList(),
+        onCreated: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val id = repository.createCommunity(name, description, memberIds, linkedGroupIds)
+            if (id.isNotEmpty()) {
+                onCreated(id)
+            }
+        }
+    }
+
+    fun addGroupToCommunity(
+        communityId: String,
+        groupName: String,
+        memberIds: List<String>,
+        onCreated: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val chatId = repository.addGroupToCommunity(communityId, groupName, memberIds)
+            if (chatId.isNotEmpty()) {
+                onCreated(chatId)
+            }
+        }
+    }
+
+    fun leaveCommunity(communityId: String, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.leaveCommunity(communityId)
+            onDone()
         }
     }
 
@@ -566,8 +694,15 @@ class ChatViewModel(
 
     fun updateTypingStatus(isTyping: Boolean) {
         val chatId = _activeChatId.value ?: return
+        typingAutoClearJob?.cancel()
         viewModelScope.launch {
             repository.updateTypingStatus(chatId, isTyping)
+        }
+        if (isTyping) {
+            typingAutoClearJob = viewModelScope.launch {
+                kotlinx.coroutines.delay(4500L)
+                repository.updateTypingStatus(chatId, false)
+            }
         }
     }
 
@@ -712,6 +847,58 @@ class ChatViewModel(
     fun setChatTheme(themeId: String) {
         viewModelScope.launch {
             repository.setChatTheme(themeId)
+        }
+    }
+
+    fun setBubbleAccent(accentId: String) {
+        viewModelScope.launch {
+            repository.setBubbleAccent(accentId)
+        }
+    }
+
+    fun setCustomWallpaperUri(uri: String) {
+        viewModelScope.launch {
+            repository.setCustomWallpaperUri(uri)
+        }
+    }
+
+    fun toggleBlockUser(userId: String, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val isNowBlocked = repository.toggleBlockUser(userId)
+            onResult(isNowBlocked)
+        }
+    }
+
+    fun toggleMuteChat(chatId: String, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val isNowMuted = repository.toggleMuteChat(chatId)
+            onResult(isNowMuted)
+        }
+    }
+
+    fun togglePinChat(chatId: String, onResult: (Boolean) -> Unit = {}) {
+        viewModelScope.launch {
+            val isNowPinned = repository.togglePinChat(chatId)
+            onResult(isNowPinned)
+        }
+    }
+
+    fun pinMessageInChat(chatId: String, message: Message?) {
+        viewModelScope.launch {
+            repository.pinMessageInChat(chatId, message)
+        }
+    }
+
+    fun sendPollMessage(question: String, options: List<String>, allowMultiple: Boolean) {
+        val chatId = _activeChatId.value ?: return
+        viewModelScope.launch {
+            repository.sendPollMessage(chatId, question, options, allowMultiple)
+        }
+    }
+
+    fun voteInPoll(chatId: String, messageId: String, optionIndex: Int) {
+        viewModelScope.launch {
+            repository.voteInPoll(chatId, messageId, optionIndex)
         }
     }
 
